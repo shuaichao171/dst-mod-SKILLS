@@ -18,8 +18,9 @@
 
 ## 前提与对本机的影响
 
-- Windows 系统，Steam 已登录并在运行，装有 Pillow。整个过程需要 1～3 分钟，期间会弹出游戏窗口。窗口被其他窗口挡住时仍能截图，但不要把它最小化。
-- 默认拒绝在你自己的联机版客户端运行时启动测试客户端（单机版不受影响）。确认没问题时，可加 `--allow-running-client` 跳过。
+- Windows 系统，Steam 已登录并在运行，装有 Pillow。整个过程需要 1～3 分钟，期间会开一个游戏窗口。窗口被其他窗口挡住时仍能截图，但不要把它最小化。
+- 可以和你正在玩的联机版客户端同时运行（实测多开可行）。测试专服离线、只绑 127.0.0.1，占用的端口避开常用端口，不会和你玩的服冲突；同一账号不能两次进同一个服，但测试客户端只进测试专服，与你在别的服里游玩互不影响。
+- 为了不打扰你游玩，默认：测试客户端以不激活方式启动、窗口压到最底层；如果它仍抢到前台，运行器会立刻把焦点还给原来的窗口（`result.json` 的 `focus` 记录抢焦点和归还的次数）；专服和测试客户端以低于正常的优先级运行（`--priority below_normal`，可选 `idle`/`normal`）。想看着测试窗口跑时加 `--foreground`。两个客户端同时运行会多占 CPU、显卡和内存，配置吃紧时游玩可能掉帧；Steam 会显示游戏在运行。`result.json` 的 `other_clients_running` 记录启动时已有几个联机版客户端在运行。
 - 每次运行都会临时创建 `bin64/steam_appid.txt`，结束后只删除本次创建的那一个。不放这个文件的话，exe 会经 Steam 重新启动，并弹出“带自定义参数启动”的确认框。如果文件原本就存在，运行器不会改动它。
 - 客户端的存储、设置、modindex 都放在 `%LOCALAPPDATA%\Temp\altwf_client\<run_id>`，结束后删除，不会碰你的存档、设置和模组启用列表。之所以放在这么短的路径下，是因为客户端存档路径超过 260 字符就会保存失败。
 - `--out` 也要尽量短，例如 `<项目>/_ai_work/client`。专服存档的路径会在 `--out` 之后再加约 70 个字符；路径过长时，`result.json` 的 `notes` 里会给出提示。
@@ -33,7 +34,7 @@ python scripts/dst_client_run.py \
     [--server-behavior server.lua] --client-behavior client.lua --out <项目>/_ai_work/client
 ```
 
-常用参数：`--character`（默认 `wilson`）、`--window 1280x720`、`--sound`（默认静音）、`--timeout`、`--connect-timeout`、`--ignore-asset-error <正则>`、`--keep-staged`、`--keep-client-storage`（排查时保留隔离目录）、`--dry-run`。
+常用参数：`--character`（默认 `wilson`）、`--window 1280x720`、`--sound`（默认静音）、`--priority`、`--foreground`、`--timeout`、`--connect-timeout`、`--ignore-asset-error <正则>`、`--keep-staged`、`--keep-client-storage`（排查时保留隔离目录）、`--dry-run`。
 
 退出码与无头运行器一致：passed 0 / failed 1 / 环境或参数错误 2 / invalid 3 / interrupted 4。
 

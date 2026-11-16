@@ -23,7 +23,8 @@
 
 结果：<out>/<run_id>/results/result.json、events.jsonl（带 side 字段），shots/，logs/。
 状态与退出码：passed 0 / failed 1 / 环境或参数错误 2 / invalid 3 / interrupted 4 / 仅 --dry-run 0。
-需要：Windows、Steam 已登录运行、Pillow；运行期间会弹出游戏窗口，不能同时开着自己的联机版客户端。
+需要：Windows、Steam 已登录运行、Pillow。可与你正在玩的联机版客户端并存（实测可多开；测试专服离线、只绑 127.0.0.1，
+不会和你玩的服冲突）：测试窗口启动不激活、压到最底层，抢了焦点就交还原窗口，测试进程默认低于正常优先级。
 """
 import argparse
 import datetime
@@ -226,6 +227,56 @@ def safe_name(name):
     return re.sub(r"[^\w.-]+", "_", str(name))[:80] or "shot"
 
 
+def priority_flag(name):
+    if os.name != "nt":
+        return 0
+    return {"below_normal": subprocess.BELOW_NORMAL_PRIORITY_CLASS, "idle": subprocess.IDLE_PRIORITY_CLASS}.get(name, 0)
+
+
+class FocusGuard:
+    """不打扰正在用电脑的人：测试窗口压到最底层且不抢焦点；被抢走就把焦点还给启动前的前台窗口。
+    窗口被遮挡时 PrintWindow 仍能截到完整画面（不要最小化，最小化后不渲染）。"""
+
+    HWND_BOTTOM, FLAGS = 1, 0x0001 | 0x0002 | 0x0010  # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+
+    def __init__(self, enabled=True):
+        self.enabled = enabled and os.name == "nt"
+        self.prev, self.lowered, self.steals, self.restored, self.was_fg = None, set(), 0, 0, False
+        if self.enabled:
+            import ctypes
+            self.user32, self.kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+            self.prev = self.user32.GetForegroundWindow()
+
+    def tick(self, pids):
+        if not self.enabled or not pids:
+            return
+        u = self.user32
+        wins = {w[0] for w in windows_of(pids)}
+        for hwnd in wins - self.lowered:
+            u.SetWindowPos(hwnd, self.HWND_BOTTOM, 0, 0, 0, 0, self.FLAGS)
+            self.lowered.add(hwnd)
+        fg = u.GetForegroundWindow()
+        is_fg = fg in wins
+        if is_fg and not self.was_fg:
+            self.steals += 1
+            u.SetWindowPos(fg, self.HWND_BOTTOM, 0, 0, 0, 0, self.FLAGS)
+            if self.prev and u.IsWindow(self.prev) and self.prev not in wins:
+                # 前台线程是测试客户端：临时挂接它的输入队列，才有权把焦点交还原窗口
+                fg_thread = u.GetWindowThreadProcessId(fg, None)
+                me = self.kernel32.GetCurrentThreadId()
+                u.AttachThreadInput(me, fg_thread, True)
+                ok = u.SetForegroundWindow(self.prev)
+                u.AttachThreadInput(me, fg_thread, False)
+                if ok:
+                    self.restored += 1
+                    is_fg = False
+        self.was_fg = is_fg
+
+    def report(self):
+        return {"enabled": self.enabled, "focus_steals": self.steals, "focus_restored": self.restored,
+                "windows_lowered": len(self.lowered)}
+
+
 def close_client(marker, proc, timeout=20):
     """WM_CLOSE 本次客户端窗口，超时再结束本次进程。返回是否强制结束。"""
     pids = our_pids(marker, proc)
@@ -352,10 +403,8 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
     if not client_cmd_override and not args.dry_run:
         if not exe.is_file():
             raise ValueError(f"找不到联机版客户端：{exe}")
-        running = dst_clients_running(game_home)
-        if running and not args.allow_running_client:
-            raise ValueError(f"已有联机版客户端在运行（pid {', '.join(str(p) for p, _ in running)}）；"
-                             "关掉后再测，或确认无妨后加 --allow-running-client")
+    # 允许与正在玩的客户端并存（实测可多开）；只记录，不阻止
+    other_clients = [p for p, _ in dst_clients_running(game_home)] if not client_cmd_override else []
 
     run_id = datetime.datetime.now().strftime("%Y%m%dT%H%M%S") + "_" + uuid.uuid4().hex[:6]
     run_dir = Path(args.out).resolve() / run_id
@@ -443,7 +492,7 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
 
         sout = open(logs / "server.stdout.log", "wb")
         handles.append(sout)
-        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        flags = (subprocess.CREATE_NO_WINDOW | priority_flag(args.priority)) if os.name == "nt" else 0
         t0 = time.time()
         server = subprocess.Popen(scmd, cwd=None if server_cmd_override else str(Path(scmd[0]).parent),
                                   stdin=subprocess.PIPE, stdout=sout, stderr=subprocess.STDOUT, creationflags=flags)
@@ -463,10 +512,20 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
         if client_cmd_override:
             ccmd = client_cmd_override + ccmd[1:]
         t1 = time.time()
-        client = subprocess.Popen(ccmd, cwd=str(game_home) if client_cmd_override else str(exe.parent))
+        guard = FocusGuard(enabled=args.quiet_window)
+        popen_kw = {}
+        if os.name == "nt":
+            popen_kw["creationflags"] = priority_flag(args.priority)
+            if args.quiet_window:  # 启动时不激活窗口，不打断正在玩的游戏
+                si = subprocess.STARTUPINFO()
+                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                si.wShowWindow = 4  # SW_SHOWNOACTIVATE
+                popen_kw["startupinfo"] = si
+        client = subprocess.Popen(ccmd, cwd=str(game_home) if client_cmd_override else str(exe.parent), **popen_kw)
         result["client"] = {"pid": client.pid, "command": ccmd, "started_at": now_iso()}
         missing_since, stop_at = None, None
         while True:
+            guard.tick({client.pid} if client.poll() is None else set())
             spos = tail(server_log, spos, sstate, ssink)
             cpos = tail(client_log, cpos, cstate, csink)
             while shot_queue:
@@ -509,6 +568,9 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
     except TimeoutError as e:
         result["notes"].append(str(e))
     finally:
+        result["other_clients_running"] = len(other_clients)
+        if "guard" in locals():
+            result["focus"] = guard.report()
         if client is not None:
             forced = close_client(marker, client)
             result["client"].update(ended_at=now_iso(), forced_kill=forced)
@@ -593,7 +655,10 @@ def main(argv=None):
     p.add_argument("--ignore-asset-error", action="append", default=[], help="忽略匹配此正则的资源缺失日志行，可重复")
     p.add_argument("--steam-account", help="Steam 32 位账号 ID（默认从注册表读取当前登录账号）")
     p.add_argument("--client-storage-root", help="隔离客户端存储的上级目录（默认 %%LOCALAPPDATA%%\\Temp\\altwf_client）")
-    p.add_argument("--allow-running-client", action="store_true", help="已有联机版客户端在运行时仍然启动测试客户端")
+    p.add_argument("--priority", choices=("below_normal", "idle", "normal"), default="below_normal",
+                   help="测试客户端与专服的进程优先级（默认 below_normal，少占你正在玩的游戏的资源）")
+    p.add_argument("--foreground", dest="quiet_window", action="store_false",
+                   help="不压低测试窗口、不归还焦点（默认会：窗口置底、不抢焦点）")
     p.add_argument("--allow-sandbox-escape", action="store_true", help="专服追加持久化目录沙箱放行参数")
     p.add_argument("--keep-staged", action="store_true", help="保留复制到 mods/ 的快照")
     p.add_argument("--keep-client-storage", action="store_true", help="保留隔离客户端存储目录（排查用）")

@@ -44,7 +44,7 @@ python scripts/dst_client_run.py --mod <被测模组> [--client-mod <纯客户�
 
 - 客户端 TEST API 在无头 API 之外增加 `CheckWidget / CheckInventoryImage / CheckRecipeIcon / CheckAnim / CheckGroundContact / CheckSymbolOverride / FindEntity / FindEntityAt / OpenCrafting / FocusCamera / Shot`；服务端增加 `TEST.player / SpawnNearPlayer / SpawnAtPlayer / Give / Equip`；两端用 `Signal / WaitSignal` 同步。
 - 判定在无头规则上增加：客户端没进世界为中断，客户端没加载应有模组为无效，客户端就绪后日志出现资源缺失为失败。截图在 `shots/`，断言之外的观感交给人工或识图代理 `vision` 复核。
-- 运行期间弹出游戏窗口，默认拒绝与已在运行的联机版客户端并存；临时 `bin64/steam_appid.txt` 和隔离客户端目录在结束时删除。`--out` 保持短路径。前提、API、贴地判定和对本机的影响详见 [references/client-workflow.md](references/client-workflow.md)。
+- 运行期间会开一个游戏窗口，可与你正在玩的联机版客户端并存：默认不激活、窗口置底、抢到焦点立即归还，并以低优先级运行；临时 `bin64/steam_appid.txt` 和隔离客户端目录在结束时删除。`--out` 保持短路径。前提、API、贴地判定和对本机的影响详见 [references/client-workflow.md](references/client-workflow.md)。
 - 真机样例：`tests/fixtures/client_sample/`（正例 34 项断言 + 5 张截图；反例验证缺资源与悬空会判失败）。
 
 ## 工作流

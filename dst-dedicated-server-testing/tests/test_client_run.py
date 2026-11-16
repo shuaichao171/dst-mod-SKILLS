@@ -61,7 +61,7 @@ class Base(unittest.TestCase):
                     mod_config=None, character="wilson", window="1280x720", mute=True, start_delay=0, timeout=40,
                     startup_timeout=15, connect_timeout=8, shutdown_timeout=5, ignore_asset_error=[],
                     steam_account="12345", client_storage_root=str(self.root / "cstore"),
-                    allow_running_client=True, allow_sandbox_escape=False, keep_staged=False,
+                    priority="below_normal", quiet_window=True, allow_sandbox_escape=False, keep_staged=False,
                     keep_client_storage=False, dry_run=False)
         base.update(kw)
         return argparse.Namespace(**base)
@@ -94,6 +94,8 @@ class FlowTests(Base):
         self.assertIn(result["client_mods"][0]["key"], result["loaded"]["client"])
         events = [json.loads(l) for l in (run_dir / "results" / "events.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertIn(("client", "DONE"), [(e["side"], e["kind"]) for e in events])
+        self.assertEqual(result["other_clients_running"], 0)
+        self.assertEqual(result["focus"]["focus_steals"], 0)
 
     def test_existing_appid_untouched(self):
         appid = self.home / "bin64" / "steam_appid.txt"
@@ -177,6 +179,12 @@ class UnitTests(Base):
     def test_requires_all_clients(self):
         self.assertTrue(cr.requires_all_clients(self.mod))
         self.assertFalse(cr.requires_all_clients(self.cmod))
+
+    def test_focus_guard_noop_without_windows(self):
+        g = cr.FocusGuard(enabled=True)
+        g.tick({999999})
+        self.assertEqual(g.report()["focus_steals"], 0)
+        self.assertEqual(cr.FocusGuard(enabled=False).report()["enabled"], False)
 
     def test_parse_window(self):
         self.assertEqual(cr.parse_window("1600x900"), (1600, 900))
