@@ -1,0 +1,18 @@
+-- 反例客户端：预期“贴图不在图集”“动画包围盒为空”“悬空不贴地”失败，并在日志里出现资源缺失
+TEST.WaitSignal("setup_done", 30, function()
+    TEST.WaitFor("negative fixtures visible", function()
+        return TEST.FindEntity("altwf_broken_item", 10) ~= nil and TEST.FindEntity("mosquito", 3) ~= nil
+    end, 10, function()
+        local ground = TEST.FindEntity("altwf_broken_item", 10)
+        TEST.CheckAnim("broken ground anim", ground, { build = "altwf_missing_build", anim = "idle" })
+        TEST.CheckInventoryImage("broken item image", ground)
+        TEST.CheckGroundContact("flying mosquito at feet", TEST.FindEntity("mosquito", 3))
+        TEST.FocusCamera(10)
+        TEST.Shot("broken_ground", { target = ground, half = 140 }, function()
+            TEST.Shot("floating_contact", { target = ThePlayer, half = 140, height = 0.6 }, function()
+                TEST.Signal("client_finished")
+                TEST.Done("client")
+            end)
+        end)
+    end)
+end)

@@ -1,4 +1,4 @@
 interface:
   display_name: 'DST Headless & Dedicated Server Testing'
-  short_description: 'Run native headless regressions and dedicated server tests'
+  short_description: 'Run native headless regressions, isolated client UI/asset tests and dedicated server tests'
   default_prompt: 'Use $dst-dedicated-server-testing to implement and verify this DST mod task.'

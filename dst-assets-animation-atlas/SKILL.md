@@ -35,7 +35,7 @@ description: Prepare and integrate Don't Starve Together animation, build, bank,
 ## 验证
 
 - 启动日志无缺失 Asset、Atlas、Animation 或 Symbol。
-- 所有目标动画和 UI 图标在不同客户端可见。
+- 所有目标动画和 UI 图标在不同客户端可见。物品栏/制作栏贴图、手持贴图、地面动画与贴地可用隔离客户端测试自动断言并截图，见 [../dst-dedicated-server-testing/references/client-workflow.md](../dst-dedicated-server-testing/references/client-workflow.md)。
 - 源资源可通过记录的工具链重新生成相同类别产物。
 
 ## 按需资源

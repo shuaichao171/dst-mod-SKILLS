@@ -39,6 +39,7 @@ description: Implement and debug Don't Starve Together multiplayer replication a
 - 加入中的客户端能获得正确初始状态，而不只收到后续 dirty 更新。
 - 恶意或过期 RPC 不改变服务器状态并产生可诊断结果。
 - 延迟、重复输入、断线重连、换洞穴和服务器回滚后状态一致。
+- 客户端↔服务端 RPC 与 Replica 初始状态可用隔离客户端测试（两端行为脚本）自动验证，见 [../dst-dedicated-server-testing/references/client-workflow.md](../dst-dedicated-server-testing/references/client-workflow.md)；真实网络延迟与重连仍需手工编排。
 
 ## 按需资源
 

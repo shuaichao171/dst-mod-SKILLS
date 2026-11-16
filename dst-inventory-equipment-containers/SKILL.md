@@ -35,7 +35,7 @@ description: Build Don't Starve Together inventory items, equipment, stacks, dur
 
 - 地面、库存、容器、装备、堆叠拆分和角色死亡路径均正确。
 - 耐久、燃料和腐败只结算一次。
-- 远端客户端的槽位、图标、可用动作和服务器状态一致。
+- 远端客户端的槽位、图标、可用动作和服务器状态一致；图标与手持贴图可用隔离客户端测试检查，见 [../dst-dedicated-server-testing/references/client-workflow.md](../dst-dedicated-server-testing/references/client-workflow.md)。
 
 ## 按需资源
 

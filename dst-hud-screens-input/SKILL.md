@@ -38,6 +38,7 @@ description: Integrate Don't Starve Together HUD elements, screens, popups, over
 - 打开关闭、死亡重建和断线重连后只有一个 UI 实例。
 - 聊天、制作、地图和暂停界面仍能正常获得焦点。
 - 远端客户端界面不访问主机专属数据。
+- 可自动化的部分（控件存在、可见、在屏幕内、文字、截图）用隔离客户端测试，见 [../dst-dedicated-server-testing/references/client-workflow.md](../dst-dedicated-server-testing/references/client-workflow.md)。
 
 ## 按需资源
 

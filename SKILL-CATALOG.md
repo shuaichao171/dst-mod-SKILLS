@@ -67,7 +67,7 @@
 | Skill | 职责 |
 | --- | --- |
 | dst-performance-profiling | 性能测量与优化 |
-| dst-dedicated-server-testing | 通用无头测试、专服与多分片验证；`dst_headless_run.py` 一条命令完成隔离启动、行为脚本、判定与清理 |
+| dst-dedicated-server-testing | 通用无头测试、隔离客户端测试、专服与多分片验证；`dst_headless_run.py` 跑服务端回归，`dst_client_run.py` 自动进服测客户端模组、UI、RPC、贴图动画并截图 |
 | dst-workshop-release | 候选包和授权发布 |
 | dst-api-update-diff | 游戏更新后的源码快照和影响分析 |
 | dst-mod-review-refactoring | 证据驱动的审查与重构 |

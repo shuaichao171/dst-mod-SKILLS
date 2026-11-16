@@ -25,7 +25,7 @@
 结果：<out>/<run_id>/results/result.json（状态、断言、指标、首个错误、快照指纹、build、端口、进程信息），
 events.jsonl（驱动输出的事件），logs/（专服日志与标准输出）。
 状态与退出码：passed 0 / failed 1 / 环境或参数错误 2 / invalid 3 / interrupted 4 / 仅 --dry-run 0。
-只验证服务端引擎逻辑；贴图、UI、音画、真实客户端预测与网络同步不在范围内。只用 Python 标准库。
+只验证服务端引擎逻辑；客户端模组、UI、贴图动画与客户端↔服务端 RPC 用 dst_client_run.py。只用 Python 标准库。
 """
 import argparse
 import datetime

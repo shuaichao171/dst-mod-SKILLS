@@ -2,7 +2,7 @@
 
 ## 按受影响行为选择覆盖
 
-下表用于选择与改动相关的场景，不要求每个任务启动所有端。引擎运行逻辑的自动回归按 [通用无头测试流程](../../dst-dedicated-server-testing/references/headless-workflow.md) 执行；界面、预测和同步仍需真实客户端验证。
+下表用于选择与改动相关的场景，不要求每个任务启动所有端。引擎运行逻辑的自动回归按 [通用无头测试流程](../../dst-dedicated-server-testing/references/headless-workflow.md) 执行；客户端模组、界面、贴图动画与客户端↔服务端 RPC 按 [隔离客户端测试流程](../../dst-dedicated-server-testing/references/client-workflow.md) 自动验证；预测手感、多人和真实网络仍需手工客户端验证。
 
 | 维度 | 场景 |
 | --- | --- |

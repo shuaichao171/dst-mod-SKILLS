@@ -38,6 +38,7 @@ description: Build Don't Starve Together client-only runtime mods and server-cre
 - 服务器未安装该模组时仍能加入并使用允许的客户端功能。
 - 返回主菜单和多次重连不残留 Widget 或输入处理器。
 - 禁用模组后不要求服务器或存档迁移。
+- 纯客户端模组可用隔离客户端测试（`--client-mod`，不改本机模组启用列表）进服验证并截图，见 [../dst-dedicated-server-testing/references/client-workflow.md](../dst-dedicated-server-testing/references/client-workflow.md)。
 
 ## 按需资源
 

@@ -16,7 +16,7 @@ description: Create reusable Don't Starve Together UI widgets. Use when subclass
 5. 在 `OnControl`、`OnRawKey`、`OnMouseButton` 中先调用基类。仅在实际处理后返回 `true`；为手柄使用 `SetFocusChangeDir` 建立进出区域的路径。
 6. 优先监听 replica 或本地 UI 数据事件并显式 `Refresh`。只有连续动画、按住重复或跟随效果才调用 `StartUpdating`。
 7. 换绑实体时先移除旧事件回调；全局输入句柄必须显式移除。`Kill` 会销毁子树并停止更新，但不能替你修复重复注入或错误的数据源所有权。
-8. 在鼠标、键盘、手柄、长文本、不同宽高比、不同 UI scale、隐藏/显示和重复创建/销毁下验证。
+8. 在鼠标、键盘、手柄、长文本、不同宽高比、不同 UI scale、隐藏/显示和重复创建/销毁下验证。控件存在、可见、在屏幕内、文字与截图可用隔离客户端测试自动完成（`--window` 可换分辨率），见 [../dst-dedicated-server-testing/references/client-workflow.md](../dst-dedicated-server-testing/references/client-workflow.md)。
 
 ## 关键约束
 
