@@ -10,6 +10,7 @@ description: Analyze, design, create, modify, and audit Spriter SCML animation a
 ## 工作流
 
 1. 确认运行时契约。
+   - 新玩家外观要求“饥荒可用”时，先走[原生玩家 Build](../dst-character-parts/references/native-player-build.md)，复用原版动作 bank 并制作标准 symbol/frame；仅有自定义待机源工程不满足此目标。
    - 在 Lua、StateGraph 和 prefab 中搜索 `SetBank`、`SetBuild`、`PlayAnimation`、`PushAnimation`、`OverrideSymbol`、`HideSymbol` 及目标动作名。
    - 记录 bank、build、entity、动作名、方向组、是否循环、结束事件和可替换 symbol。
    - 保留代码已经依赖的名称；需要改契约时同时改代码和资源。
