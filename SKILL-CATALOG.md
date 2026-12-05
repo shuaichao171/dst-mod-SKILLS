@@ -72,11 +72,13 @@
 | dst-api-update-diff | 游戏更新后的源码快照和影响分析 |
 | dst-mod-review-refactoring | 证据驱动的审查与重构 |
 
-## 推荐顺序
+## 按需选择与可选学习顺序
 
-先掌握 source-research、mod-scaffolding、prefab、component、events、networking、persistence、action、stategraph、brain 和 debugging。再按具体模组加载玩法或世界/UI Skill。
+执行任务时，按上方职责表选择覆盖当前需求的最少技能，完整读取所选 `SKILL.md`；参考资料只在当前步骤需要时读取。不把核心基础目录当作每次任务的前置阅读清单。
 
-creature-boss-authoring 与 character-authoring 是编排型 Skill；它们依赖多个核心原语，不替代对应的 Brain、SG、网络和保存 Skill。
+供初学者系统学习的可选顺序是 source-research、mod-scaffolding、prefab、component、events、networking、persistence、action、stategraph、brain 和 debugging，然后学习感兴趣的玩法或世界/UI 专题。这是学习路线，不是执行任一任务都要依次加载的步骤。
+
+creature-boss-authoring 与 character-authoring 是编排型 Skill；涉及 Brain、SG、网络或保存等具体行为时，再选用对应技能，不因使用编排技能就一次加载全部基础技能。
 
 ## 调用
 

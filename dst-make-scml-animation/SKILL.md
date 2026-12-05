@@ -10,7 +10,7 @@ description: Analyze, design, create, modify, and audit Spriter SCML animation a
 ## 工作流
 
 1. 确认运行时契约。
-   - 新玩家外观要求“饥荒可用”时，先走[原生玩家 Build](../dst-character-parts/references/native-player-build.md)，复用原版动作 bank 并制作标准 symbol/frame；仅有自定义待机源工程不满足此目标。
+   - 新玩家外观要求“饥荒可用”时，先按[玩家 Build 兼容要点](../dst-character-parts/references/player-build-compatibility.md)核对，复用原版动作 bank 并制作标准 symbol/frame；仅有自定义待机源工程不满足此目标。
    - 在 Lua、StateGraph 和 prefab 中搜索 `SetBank`、`SetBuild`、`PlayAnimation`、`PushAnimation`、`OverrideSymbol`、`HideSymbol` 及目标动作名。
    - 记录 bank、build、entity、动作名、方向组、是否循环、结束事件和可替换 symbol。
    - 保留代码已经依赖的名称；需要改契约时同时改代码和资源。
@@ -52,7 +52,7 @@ description: Analyze, design, create, modify, and audit Spriter SCML animation a
    - 检查 bone_ref/object_ref 的 timeline/key 指向、父骨骼链、图片 folder/file 指向和层级顺序。
 9. 验证并进游戏检查。
    - 按源工程或烘焙产物选择分析模式，修复 XML、缺图、尺寸和引用问题；源工程的非网格时间与补间统计不等同于格式错误。
-   - 在动作前后状态、四方向、镜像、装备覆盖、骑乘或特殊形态中检查连接。
+   - 按项目实际方向集和镜像规则检查动作前后状态；装备覆盖、骑乘或特殊形态仅在目标确实使用时纳入检查。
    - 检查首帧闪烁、末帧跳变、脚底滑动、穿层、pivot 抖动和循环停顿。
 
 ## 决策原则
@@ -64,14 +64,13 @@ description: Analyze, design, create, modify, and audit Spriter SCML animation a
 - 保留方向间共同的节奏和接触时刻，同时允许轮廓与遮挡顺序不同。
 - 不手工批量拼接 XML 字符串；使用 XML API、Spriter 或现有导入导出工具。
 
-## 本项目的 side 朝向约定
+## 方向与镜像契约
 
-- 全部 `*_side` 动作必须原生朝右，包括 SCML、GIF 预览和接触表中的未镜像 side 帧。
-- 左朝向由运行时对 `*_side` 做水平镜像得到；不得把左朝向资源标成 side 后再镜像生成右朝向。
-- manifest 必须记录 `side` 原生对应 `right`、`mirror_for` 对应 `left`。
-- 四方向预览固定按 `left, right, down, up` 排列：第一列使用 side 的水平镜像，第二列使用原生 side。
-- 修改 side 的位置、角度或缩放时，应对完整姿势做一致的水平镜像，并检查武器手、盾牌手、肩甲、双脚和非对称标记没有交换错误或穿层。
-- 交付前逐项检查 `idle_loop_side`、`walk_loop_side`、`attack_side` 和 `death_side`，防止只有部分动作朝向被修正。
+- 从目标调用代码、已有资源和项目约定确认 `side` 的原生朝向、镜像来源及是否使用独立左右素材；不能仅凭后缀推定朝右或朝左。
+- 在项目已有的动作表或 manifest 中记录实际方向映射。SCML、GIF 预览和接触表使用同一映射，并标出原生帧与镜像帧。
+- 预览方向和排列服从项目契约。可选示例：项目确实采用“原生 side 朝右、镜像为左”的四方向方案时，可按 `left, right, down, up` 排列，前两列分别使用镜像和原生 side；其他方案不套用该布局。
+- 需要镜像姿势时，对完整姿势一致变换，并检查实际存在的持物手、装备和非对称标记是否交换错误或穿层。
+- 从 Lua、StateGraph、prefab 及实际覆盖资源的调用者导出本轮动作检查清单，覆盖受影响的方向与变体。`idle_loop_side`、`walk_loop_side`、`attack_side`、`death_side` 仅为命名示例；未被调用且没有兼容用途的动作无需补造。
 
 ## 交付内容
 

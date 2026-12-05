@@ -8,9 +8,9 @@
 | 库存图标 | inventory atlas | RegisterInventoryItemAtlas 或 inventoryitem.atlasname、Recipe、Ingredient |
 | Minimap 图标 | minimap atlas | AddMinimapAtlas、MiniMapEntity:SetIcon |
 | 图鉴、技能树图标 | scrapbook / skilltree atlas | RegisterScrapbookIconAtlas、RegisterSkilltreeIconsAtlas、RegisterSkilltreeBGForCharacter |
+| Shader | ksh | 接入方式见 [dst-shader-authoring](../../dst-shader-authoring/SKILL.md) |
 
 UI 图集注册的键名、缓存和时机陷阱见 ui-atlas-registration.md。
-| Shader | ksh | dst-shader-authoring |
 
 ## 名称层级
 
