@@ -4,7 +4,7 @@
     python dst_headless_run.py --mod <模组目录> --behavior <行为脚本.lua> --out <目标项目>/_ai_work/headless
     python dst_headless_run.py --mod <依赖> --mod <被测模组> --behavior case.lua --out ... --timeout 900
     python dst_headless_run.py --list-stale            # 列出以前运行遗留在游戏 mods/ 的测试快照
-    python dst_headless_run.py --remove-stale          # 删除这些遗留快照（只删本工具前缀的目录）
+    python dst_headless_run.py --remove-stale          # 只删所有权可核验、已停止且可取得锁的快照
 
 做什么：
 1. 每次运行生成唯一 run_id，把 --mod 指定的模组复制到 <DST_GAME_HOME>/mods/_altwf_<run_id>_<n>，
@@ -42,6 +42,8 @@ import sys
 import time
 import uuid
 from pathlib import Path
+
+from dst_run_ownership import RunOwnership, inspect_directory, inspect_stale
 
 PREFIX = "_altwf_"
 BEHAVIOR_NAME = "altwf_behavior.lua"
@@ -202,7 +204,8 @@ def stage_mod(source, target):
 
 def write_runner(mods_root, run_id, behavior, start_delay):
     target = mods_root / f"{PREFIX}{run_id}_runner"
-    (target / "scripts").mkdir(parents=True)
+    target.mkdir(exist_ok=False)  # 原子取得新目录；不能认领同名旧目录
+    (target / "scripts").mkdir()
     (target / "modinfo.lua").write_text(RUNNER_MODINFO, encoding="utf-8")
     modmain = (RUNNER_MODMAIN.replace("%RUN_ID%", run_id).replace("%START_DELAY%", repr(float(start_delay)))
                .replace("%BEHAVIOR%", BEHAVIOR_NAME))
@@ -212,12 +215,12 @@ def write_runner(mods_root, run_id, behavior, start_delay):
 
 
 def remove_owned(path, mods_root, run_id=None):
-    """只删除 mods/ 下本工具前缀的目录；run_id 给定时还要求属于该次运行。"""
-    path, mods_root = Path(path).resolve(), Path(mods_root).resolve()
-    prefix = f"{PREFIX}{run_id}_" if run_id else PREFIX
-    if path.parent != mods_root or not path.name.startswith(prefix):
+    """兼容入口：目录前缀/run_id 本身没有删除权限，必须有已停止的所有权记录。"""
+    if run_id is not None and not Path(path).name.startswith(f"{PREFIX}{run_id}_"):
         raise ValueError(f"拒绝删除不属于本次测试的目录：{path}")
-    shutil.rmtree(path)
+    report = inspect_directory(path, mods_root, delete=True)
+    if not report["removed"]:
+        raise ValueError(report.get("reason", "没有可核验的停止证明"))
 
 
 # ---------------------------------------------------------------- 集群配置
@@ -463,12 +466,15 @@ def run(args, server_cmd_override=None):
         raise ValueError(f"找不到无渲染专服程序：{exe}")
 
     staged, state, proc, handles = [], LogState(run_id), None, []
+    ownership = RunOwnership(mods_root, run_id)
     try:
         for i, m in enumerate(args.mod):
             info = stage_mod(m, mods_root / f"{PREFIX}{run_id}_{i}")
+            ownership.register(Path(info["staged"]))
             staged.append(Path(info["staged"]))
             result["mods"].append(info)
         runner = write_runner(mods_root, run_id, behavior, args.start_delay)
+        ownership.register(Path(runner["staged"]))
         staged.append(Path(runner["staged"]))
         result["runner"] = runner
 
@@ -545,27 +551,29 @@ def run(args, server_cmd_override=None):
         result["first_error"] = state.errors[0] if state.errors else None
         result["errors_total"] = len(state.errors)
     finally:
-        if proc is not None and proc.poll() is None:  # 异常路径：只终止本次启动的进程
-            proc.kill()
-            proc.wait(10)
-        if proc is not None and proc.stdin:
-            try:
-                proc.stdin.close()
-            except OSError:  # 进程已退出时，Windows 仍可能在刷新管道缓冲区时报错
-                pass
-        for h in handles:
-            h.close()
-        if not args.keep_staged:
-            for path in staged:
-                if path.exists():
-                    remove_owned(path, mods_root, run_id)
-            result["staged_removed"] = True
-        result["ended_at"] = now_iso()
-        (results / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            if proc is not None and proc.poll() is None:  # 异常路径：只终止本次启动的进程
+                proc.kill()
+                proc.wait(10)
+            if proc is not None and proc.stdin:
+                try:
+                    proc.stdin.close()
+                except OSError:  # 进程已退出时，Windows 仍可能在刷新管道缓冲区时报错
+                    pass
+            for h in handles:
+                h.close()
+            result["staged_removed"] = ownership.finish(
+                stopped=proc is None or proc.poll() is not None, keep=args.keep_staged)
+            result["ended_at"] = now_iso()
+            (results / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        finally:
+            ownership.close()
+
     return result, run_dir
 
 
 def stale_dirs(game_home):
+    """兼容的候选列表，不代表目录已停止或有删除权限。"""
     mods = Path(game_home) / "mods"
     return sorted(p for p in mods.iterdir() if p.is_dir() and p.name.startswith(PREFIX)) if mods.is_dir() else []
 
@@ -589,8 +597,8 @@ def main(argv=None):
                    help="追加持久化目录沙箱放行参数（仅被测模组需要读写集群目录外文件时）")
     p.add_argument("--keep-staged", action="store_true", help="结束后保留复制到 mods/ 的快照（便于排查）")
     p.add_argument("--dry-run", action="store_true", help="只生成计划，不复制、不启动")
-    p.add_argument("--list-stale", action="store_true", help="列出 mods/ 里本工具遗留的测试快照")
-    p.add_argument("--remove-stale", action="store_true", help="删除 mods/ 里本工具遗留的测试快照")
+    p.add_argument("--list-stale", action="store_true", help="列出测试快照候选及可清理/未知判定")
+    p.add_argument("--remove-stale", action="store_true", help="只删除所有权匹配、已停止且未锁定的快照；未知目录保留")
     args = p.parse_args(argv)
 
     if args.list_stale or args.remove_stale:
@@ -598,12 +606,14 @@ def main(argv=None):
         if not home:
             print("[错误] 需要 --game-home 或环境变量 DST_GAME_HOME", file=sys.stderr)
             return 2
-        dirs = stale_dirs(home)
-        for d in dirs:
-            if args.remove_stale:
-                remove_owned(d, Path(home) / "mods")
-            print(("已删除 " if args.remove_stale else "") + d.name)
-        print(f"共 {len(dirs)} 个", file=sys.stderr)
+        try:
+            reports = inspect_stale(home, delete=args.remove_stale)
+        except (ValueError, OSError) as exc:
+            print(f"[错误] 拒绝清理：{exc}", file=sys.stderr)
+            return 2
+        for report in reports:
+            print(json.dumps(report, ensure_ascii=False))
+        print(f"共 {len(reports)} 个，已删除 {sum(r['removed'] for r in reports)} 个", file=sys.stderr)
         return 0
     if not (args.mod and args.behavior and args.out):
         p.error("需要 --mod、--behavior 和 --out")

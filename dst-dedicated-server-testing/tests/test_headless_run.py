@@ -120,6 +120,9 @@ class FlowTests(Base):
         staged = Path(result["mods"][0]["staged"])
         self.assertFalse((staged / "_ai_work").exists())
         self.assertIn("TEST.Done", (Path(result["runner"]["staged"]) / "scripts" / hr.BEHAVIOR_NAME).read_text())
+        reports = hr.inspect_stale(self.home)
+        self.assertEqual([r["state"] for r in reports], ["stopped", "stopped"])
+        self.assertTrue(all(r["removed"] for r in hr.inspect_stale(self.home, delete=True)))
 
     def test_mod_config_written(self):
         cfg = self.root / "cfg.json"

@@ -30,7 +30,7 @@ python scripts/dst_headless_run.py --mod <依赖模组> --mod <被测模组> --b
 - 每次生成唯一 run_id；被测模组以 SHA-256 清单校验后复制到 `mods/_altwf_<run_id>_<n>`，另生成测试驱动模组；独立集群、独立 ugc 目录、仅局域网合法端口（10998–11018）。
 - 行为脚本用全局 `TEST`：`Check / Equal / Near / Metric / Log / Spawn / After / Invalid / Done`，全部断言之后必须 `TEST.Done()`。
 - 判定：passed / failed（断言失败、脚本报错或就绪后日志出现 LUA ERROR）/ invalid（被测模组没加载、标记无效或零断言）/ interrupted（超时、进程提前退出、非零退出或强制结束）。`result.json` 的 `validation` 分开记录行为结果和进程收尾；正常请求关服并以 0 退出不算异常，收到 DONE 不会掩盖异常退出。结果在 `<out>/<run_id>/results/result.json` 与 `events.jsonl`，原始日志在 `logs/`。
-- 结束时发 `c_shutdown(false)`，超时才终止本次启动的进程；默认删除本次复制到 `mods/` 的快照（`--keep-staged` 保留）。`--list-stale` / `--remove-stale` 只处理本工具前缀 `_altwf_` 的遗留目录。
+- 结束时发 `c_shutdown(false)`，超时才终止本次启动的进程；确认已停止后默认删除本次拥有的快照（`--keep-staged` 保留）。两种运行器都登记所有权并全程持锁；`--list-stale` 列出候选与判定，`--remove-stale` 只删所有权匹配、明确已停止且能取得锁的快照。仅有 `_altwf_` 前缀、控制器崩溃、状态不明或含重解析点的目录只列出，不自动删除；详见 [清理边界](references/headless-workflow.md#7-关服清理与交付)。
 - 用 `--mod-config` 传配置项，`--allow-sandbox-escape` 仅在模组确需读写集群目录外文件时使用。洞穴、多分片和真实客户端仍按下方工作流手工编排。
 - 离线测试（假专服 / 假客户端，覆盖两个脚本）：`python -m unittest discover -s dst-dedicated-server-testing/tests`；真机冒烟样例：`tests/fixtures/sample_mod` + `tests/fixtures/smoke_behavior.lua`（build 761239 实测约 80 秒通过）。
 

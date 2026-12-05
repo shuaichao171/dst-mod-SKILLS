@@ -182,6 +182,14 @@ class FlowTests(Base):
         self.assertEqual(result["steam_appid"], "已存在，未改动")
         self.assertTrue(appid.exists())
 
+    def test_client_snapshots_have_stopped_ownership(self):
+        result, _ = self.run_fake(keep_staged=True)
+        self.assertEqual(result["status"], "passed")
+        reports = hr.inspect_stale(self.home)
+        self.assertEqual(len(reports), 3)
+        self.assertTrue(all(r["state"] == "stopped" for r in reports))
+        self.assertTrue(all(r["removed"] for r in hr.inspect_stale(self.home, delete=True)))
+
     def test_client_check_fail(self):
         result, _ = self.run_fake(client="fail")
         self.assertEqual(result["status"], "failed")

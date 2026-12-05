@@ -434,7 +434,8 @@ def parse_window(text):
 
 def stage_driver(mods_root, run_id, args):
     target = mods_root / f"{H.PREFIX}{run_id}_runner"
-    (target / "scripts").mkdir(parents=True)
+    target.mkdir(exist_ok=False)  # 原子取得新目录；不能认领同名旧目录
+    (target / "scripts").mkdir()
     (target / "modinfo.lua").write_text(DRIVER_MODINFO, encoding="utf-8")
     tpl = (HERE / "dst_client_driver.lua").read_text(encoding="utf-8")
     modmain = (tpl.replace("%RUN_ID%", run_id).replace("%START_DELAY%", repr(float(args.start_delay)))
@@ -514,6 +515,7 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
     capture = capture or capture_window
     staged, server, client, handles, created_appid = [], None, None, [], None
     observed_client_pids = set()
+    ownership = H.RunOwnership(mods_root, run_id)
     sstate = H.LogState(run_id)
     cstate = ClientLog(run_id, args.ignore_asset_error)
     events_file = open(results / "events.jsonl", "w", encoding="utf-8")
@@ -538,14 +540,17 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
     try:
         for i, m in enumerate(args.mod):
             info = H.stage_mod(m, mods_root / f"{H.PREFIX}{run_id}_{i}")
+            ownership.register(Path(info["staged"]))
             info["all_clients_require_mod"] = requires_all_clients(m)
             staged.append(Path(info["staged"]))
             result["mods"].append(info)
         for i, m in enumerate(args.client_mod):
             info = H.stage_mod(m, mods_root / f"{H.PREFIX}{run_id}_c{i}")
+            ownership.register(Path(info["staged"]))
             staged.append(Path(info["staged"]))
             result["client_mods"].append(info)
         runner = stage_driver(mods_root, run_id, args)
+        ownership.register(Path(runner["staged"]))
         staged.append(Path(runner["staged"]))
         result["runner"] = runner
 
@@ -659,55 +664,57 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
     except TimeoutError as e:
         result["notes"].append(str(e))
     finally:
-        result["other_clients_running"] = len(other_clients)
-        if "guard" in locals():
-            result["focus"] = guard.report()
-        if client is not None:
-            observed_client_pids.update(our_pids(marker, client))
-            result["client"]["shutdown_requested"] = bool(our_pids(marker, client))
-            forced = close_client(marker, client)
-            result["client"].update(ended_at=now_iso(), forced_kill=forced, exit_code=client.poll(),
-                                     remaining_pids=sorted(our_pids(marker, client)),
-                                     untracked_exit=bool(observed_client_pids - {client.pid}))
-        if server is not None:
-            if server.poll() is None:
-                result["server"]["shutdown_requested"] = True
-                try:
-                    server.stdin.write(b"c_shutdown(false)\n")
-                    server.stdin.flush()
-                    server.wait(args.shutdown_timeout)
-                except (OSError, subprocess.TimeoutExpired):
-                    server.kill()
-                    server.wait(10)
-                    result["server"]["forced_kill"] = True
-            if server.stdin:
-                try:
-                    server.stdin.close()
-                except OSError:  # 已退出专服的管道可能仍留有待刷新的关服命令
-                    pass
-            result["server"].update(exit_code=server.returncode, ended_at=now_iso())
-        if server is not None:
-            spos = tail(server_log, spos, sstate, ssink, final=True)
-        if client is not None:
-            cpos = tail(client_log, cpos, cstate, csink, final=True)
-        for h in handles:
-            h.close()
-        for src, name in ((locals().get("server_log"), "server_log.txt"), (locals().get("client_log"), "client_log.txt")):
-            if src is not None and Path(src).exists():
-                shutil.copyfile(src, logs / name)
-        if not args.keep_staged:
-            for path in staged:
-                if path.exists():
-                    H.remove_owned(path, mods_root, run_id)
-            result["staged_removed"] = True
-        if created_appid is not None and created_appid.exists() and \
-                created_appid.read_text(encoding="ascii", errors="replace").strip() == STEAM_APPID:
-            created_appid.unlink()
-            result["steam_appid"] = "本次创建，已删除"
-        if not args.keep_client_storage and cstore.exists() and cstore.parent == croot.resolve() \
-                and cstore.name == run_id:
-            shutil.rmtree(cstore, ignore_errors=True)
-            result["client_storage_removed"] = not cstore.exists()
+        try:
+            result["other_clients_running"] = len(other_clients)
+            if "guard" in locals():
+                result["focus"] = guard.report()
+            if client is not None:
+                observed_client_pids.update(our_pids(marker, client))
+                result["client"]["shutdown_requested"] = bool(our_pids(marker, client))
+                forced = close_client(marker, client)
+                result["client"].update(ended_at=now_iso(), forced_kill=forced, exit_code=client.poll(),
+                                         remaining_pids=sorted(our_pids(marker, client)),
+                                         untracked_exit=bool(observed_client_pids - {client.pid}))
+            if server is not None:
+                if server.poll() is None:
+                    result["server"]["shutdown_requested"] = True
+                    try:
+                        server.stdin.write(b"c_shutdown(false)\n")
+                        server.stdin.flush()
+                        server.wait(args.shutdown_timeout)
+                    except (OSError, subprocess.TimeoutExpired):
+                        server.kill()
+                        server.wait(10)
+                        result["server"]["forced_kill"] = True
+                if server.stdin:
+                    try:
+                        server.stdin.close()
+                    except OSError:  # 已退出专服的管道可能仍留有待刷新的关服命令
+                        pass
+                result["server"].update(exit_code=server.returncode, ended_at=now_iso())
+            if server is not None:
+                spos = tail(server_log, spos, sstate, ssink, final=True)
+            if client is not None:
+                cpos = tail(client_log, cpos, cstate, csink, final=True)
+            for h in handles:
+                h.close()
+            for src, name in ((locals().get("server_log"), "server_log.txt"), (locals().get("client_log"), "client_log.txt")):
+                if src is not None and Path(src).exists():
+                    shutil.copyfile(src, logs / name)
+            stopped = ((server is None or server.poll() is not None) and
+                       (client is None or (client.poll() is not None and
+                        not result["client"].get("remaining_pids") and not result["client"].get("untracked_exit"))))
+            result["staged_removed"] = ownership.finish(stopped=stopped, keep=args.keep_staged)
+            if created_appid is not None and created_appid.exists() and \
+                    created_appid.read_text(encoding="ascii", errors="replace").strip() == STEAM_APPID:
+                created_appid.unlink()
+                result["steam_appid"] = "本次创建，已删除"
+            if not args.keep_client_storage and cstore.exists() and cstore.parent == croot.resolve() \
+                    and cstore.name == run_id:
+                shutil.rmtree(cstore, ignore_errors=True)
+                result["client_storage_removed"] = not cstore.exists()
+        finally:
+            ownership.close()
 
     server_expected = [i["key"] for i in result["mods"]] + ([result["runner"]["key"]] if result["runner"] else [])
     client_expected = [i["key"] for i in result["mods"] if i.get("all_clients_require_mod")] + \

@@ -45,7 +45,7 @@ python scripts/dst_client_run.py \
 3. 预写隔离客户端的设置（窗口化、静音、关闭两处模组警告，否则进服会卡在弹窗上）和 modindex（纯客户端模组）。
 4. 以 `-offline +connect 127.0.0.1:<端口>` 启动客户端；驱动模组会自动选角色。
 5. 专服在测试玩家加入后执行服务端脚本，客户端在玩家激活后执行客户端脚本。
-6. 两端都 `TEST.Done()` 后，用 WM_CLOSE 关闭客户端、`c_shutdown(false)` 关闭专服，再清理快照、`steam_appid.txt` 和隔离目录。
+6. 两端都 `TEST.Done()` 后，用 WM_CLOSE 关闭客户端、`c_shutdown(false)` 关闭专服；确认进程已停止后才清理有所有权记录的快照。活跃锁、旧版快照、后继 PID 无法核验或控制器崩溃残留都不自动删；与无头运行器共用[所有权和清理锁](headless-workflow.md#7-关服清理与交付)。随后清理本次 `steam_appid.txt` 和隔离目录。
 
 ## 行为脚本 API
 
