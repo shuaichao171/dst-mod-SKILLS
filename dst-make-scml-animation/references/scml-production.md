@@ -140,6 +140,8 @@ python scripts/analyze_scml.py <target.scml> --mode source
 
 `source` 支持 sprite/bone 时间轴，允许补间引用较早的 timeline key，也不把循环包裹时的较晚引用误当作断链；非即时插值和非 interval 网格关键帧仍保留统计，但不算校验失败。源工程省略 interval 时不执行网格检查；小数毫秒保留而不截断，显式无效 interval、负数或非有限时间仍被拒绝。`baked` 额外拒绝骨骼、非即时插值、非网格关键帧和非同时刻引用，沿用参考语料的严格检查。
 
+图片路径的词法检查同时使用 Windows 和 POSIX 语义，不随执行宿主改变：拒绝卷相对路径（如 `C:part.png`）、UNC/绝对路径、Windows 非法字符、父目录段、整体为空或只含点的路径，以及 Windows 会折叠的尾随空格或点；安全的 `./image.png`、`parts//image.png` 和内部 `.` 仍可归一化。每个组件还会检查保留设备名（如 `CON.png`、`NUL.png`、COM/LPT 设备编号，含大小写、扩展名及上标编号别名），它们即使看似在工程目录内也不会进入图片读取器。启用图片检查时，以 SCML 实际所在目录为根，先解析 symlink/junction；解析后越界或无法可靠解析的路径记为 `unsafe_image_paths`，不会交给 PNG 读取器。指向根内的链接允许读取，根内不存在或无效的 PNG 仍记为 `missing_images`。`--skip-image-checks` 只保留路径词法检查，不检查链接目标或实际文件。离线回归从本技能目录运行 `python -m unittest discover -s tests`。
+
 分析器不求解骨骼矩阵或补间曲线，不验证所有 SCML 扩展类型，也不执行 PNG 完整解码；它的通过只覆盖以上静态检查，不能代替实际编译、动画预览或游戏加载。SCML 引用结构可核对 [Spriter 官方格式参考](https://brashmonkey.com/ScmlDocs/ScmlReference.html) 的 mainline、timeline、bone_ref 和 object_ref。
 
 然后逐项确认：

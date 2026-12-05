@@ -17,6 +17,9 @@ from typing import Iterable, Literal
 
 
 AuditMode = Literal["source", "baked"]
+WINDOWS_DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}) | frozenset(
+    prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³"
+)
 
 
 @dataclass
@@ -95,11 +98,37 @@ def count_invalid_or_duplicate_ids(elements: Iterable[ET.Element]) -> int:
 
 
 def is_unsafe_image_path(name: str) -> bool:
-    if not name or chr(92) in name:
+    """Require portable forward-slash relative paths, independent of the host OS."""
+    if not name or any(ord(character) < 32 or character in '\\:*?"<>|' for character in name):
         return True
     posix_path = PurePosixPath(name)
     windows_path = PureWindowsPath(name)
-    return posix_path.is_absolute() or windows_path.is_absolute() or ".." in posix_path.parts
+    # Keep harmless './' and repeated interior separators compatible with existing SCML.
+    # Inspect remaining raw segments so '..' and Windows aliases cannot normalize away.
+    parts = [part for part in name.split("/") if part not in ("", ".")]
+    return (
+        posix_path.is_absolute()
+        or bool(windows_path.drive or windows_path.root)
+        or not parts
+        or any(
+            part == ".."
+            or part != part.rstrip(" .")
+            # Device aliases stay reserved with an extension and spaces before it.
+            or part.partition(".")[0].rstrip(" ").upper() in WINDOWS_DEVICE_NAMES
+            for part in parts
+        )
+    )
+
+
+def resolve_image_path(project_root: Path, name: str) -> Path:
+    """Resolve symlinks/junctions before reading; missing in-root files remain missing."""
+    if is_unsafe_image_path(name):
+        raise ValueError("PNG path is not a portable relative path")
+    project_root = project_root.resolve(strict=True)
+    image_path = project_root.joinpath(*PurePosixPath(name).parts).resolve(strict=False)
+    if not image_path.is_relative_to(project_root):
+        raise ValueError("PNG path resolves outside the SCML directory")
+    return image_path
 
 
 def read_time(value: str | None, default: int = 0) -> int | float:
@@ -148,6 +177,7 @@ def analyze_file(
 ) -> tuple[FileReport, dict[str, object]]:
     report = FileReport(path=str(path))
     root = ET.parse(path).getroot()
+    image_root = path.resolve(strict=True).parent if check_images else None
     if root.tag != "spriter_data" or root.get("scml_version") != "1.0":
         report.schema_mismatches += 1
     report.invalid_or_duplicate_ids += count_invalid_or_duplicate_ids(root.findall("folder"))
@@ -178,7 +208,15 @@ def analyze_file(
             if not (0.0 <= px <= 1.0 and 0.0 <= py <= 1.0):
                 pivots_outside += 1
             if check_images and not unsafe_image_path:
-                image_path = path.parent / Path(image_name)
+                try:
+                    image_path = resolve_image_path(image_root, image_name)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    report.unsafe_image_paths += 1
+                    report.warnings.append(
+                        f"{image_name}: cannot establish a PNG path inside the SCML directory "
+                        f"({type(exc).__name__}); image not read"
+                    )
+                    continue
                 actual = read_png_size(image_path)
                 if actual is None:
                     report.missing_images += 1
