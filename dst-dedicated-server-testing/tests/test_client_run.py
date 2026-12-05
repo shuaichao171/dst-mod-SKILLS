@@ -5,10 +5,16 @@
 import argparse
 import json
 import os
+import stat
+import struct
+import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
+from unittest.mock import patch
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
@@ -30,9 +36,28 @@ def make_mod(root, name, all_clients=True, client_only=False):
 
 
 def fake_capture(pids, name, crop, shots_dir):
+    from PIL import Image
     path = shots_dir / f"{name}.png"
-    path.write_bytes(b"png")
-    return {"name": name, "file": str(path), "crop": crop}
+    Image.new("RGB", (64, 64), (40, 80, 120)).save(path)
+    record = {"name": name, "file": str(path), "crop": crop, "printwindow_ok": True}
+    if crop:
+        crop_path = shots_dir / f"{name}_crop.png"
+        Image.new("RGB", (32, 32), (40, 80, 120)).save(crop_path)
+        record["crop_file"] = str(crop_path)
+    return record
+
+
+def close_fake_client(marker, proc, timeout=20):
+    """仅回收本测试创建的 Python 假进程，不枚举/操作真实窗口或 Steam。"""
+    if proc is None or proc.poll() is not None:
+        return False
+    try:
+        proc.wait(2)
+        return False
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        proc.wait(5)
+        return True
 
 
 class Base(unittest.TestCase):
@@ -49,6 +74,15 @@ class Base(unittest.TestCase):
         self.client_case.write_text("TEST.Done()\n", encoding="utf-8")
         self.server_case = self.root / "server.lua"
         self.server_case.write_text("TEST.Done()\n", encoding="utf-8")
+        original_guard = cr.FocusGuard
+        for target, value in (
+            ("FocusGuard", lambda enabled=True: original_guard(enabled=False)),
+            ("our_pids", lambda marker, proc=None: {proc.pid} if proc and proc.poll() is None else set()),
+            ("close_client", close_fake_client),
+        ):
+            guard = patch.object(cr, target, value)
+            guard.start()
+            self.addCleanup(guard.stop)
 
     def tearDown(self):
         os.environ.pop("FAKE_MODE", None)
@@ -66,11 +100,11 @@ class Base(unittest.TestCase):
         base.update(kw)
         return argparse.Namespace(**base)
 
-    def run_fake(self, server="pass", client="pass", **kw):
+    def run_fake(self, server="pass", client="pass", capture=None, **kw):
         os.environ["FAKE_MODE"] = server
         os.environ["FAKE_CLIENT_MODE"] = client
         return cr.run(self.args(**kw), server_cmd_override=FAKE_SERVER, client_cmd_override=FAKE_CLIENT,
-                      capture=fake_capture)
+                      capture=capture or fake_capture)
 
 
 class FlowTests(Base):
@@ -96,6 +130,50 @@ class FlowTests(Base):
         self.assertIn(("client", "DONE"), [(e["side"], e["kind"]) for e in events])
         self.assertEqual(result["other_clients_running"], 0)
         self.assertEqual(result["focus"]["focus_steals"], 0)
+        self.assertEqual(result["validation"]["screenshots"]["status"], "captured")
+        self.assertEqual(result["validation"]["screenshots"]["visual_review"], "pending")
+        self.assertEqual(result["validation"]["processes"]["status"], "ok")
+
+    def test_workshop_preflight_precedes_all_writes_and_spawn(self):
+        risky = self.home / "mods" / "Workshop-123"
+        risky.mkdir()
+        sentinel = risky / "modmain.lua"
+        sentinel.write_bytes(b"user content")
+        before = hr.manifest(self.home)
+        with patch.object(hr, "stage_mod") as stage, patch.object(cr.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(ValueError, "--game-home"):
+                self.run_fake()
+            stage.assert_not_called()
+            spawn.assert_not_called()
+        self.assertEqual(hr.manifest(self.home), before)
+        self.assertEqual(sentinel.read_bytes(), b"user content")
+        self.assertFalse((self.root / "out").exists())
+        self.assertFalse((self.root / "cstore").exists())
+
+    def test_capture_error_is_invalid_without_losing_assertions(self):
+        result, _ = self.run_fake(capture=lambda *a: {"name": "hud", "error": "capture failed"})
+        self.assertEqual(result["validation"]["behavior"]["status"], "passed")
+        self.assertEqual(result["validation"]["screenshots"]["status"], "failed")
+        self.assertEqual(result["status"], "invalid")
+        self.assertTrue(result["staged_removed"])
+
+    def test_capture_exception_is_recorded(self):
+        def capture(*args):
+            raise OSError("capture unavailable")
+        result, _ = self.run_fake(capture=capture)
+        self.assertEqual(result["status"], "invalid")
+        self.assertIn("OSError", result["shots"][0]["evidence_issues"][0])
+
+    def test_client_nonzero_exit_after_done_is_interrupted(self):
+        result, _ = self.run_fake(client="exit_after_done")
+        self.assertEqual(result["validation"]["behavior"]["status"], "passed")
+        self.assertEqual(result["client"]["exit_code"], 17)
+        self.assertEqual(result["status"], "interrupted")
+
+    def test_client_forced_shutdown_is_interrupted(self):
+        result, _ = self.run_fake(client="shutdown_hang")
+        self.assertTrue(result["client"]["forced_kill"])
+        self.assertEqual(result["status"], "interrupted")
 
     def test_existing_appid_untouched(self):
         appid = self.home / "bin64" / "steam_appid.txt"
@@ -145,6 +223,52 @@ class FlowTests(Base):
 
 
 class UnitTests(Base):
+    def test_mods_preflight_rejects_unknown_or_linked_root(self):
+        with patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFLNK)):
+            with self.assertRaises(ValueError):
+                cr.check_shared_mods(self.home / "mods")
+        with patch.object(Path, "lstat", side_effect=PermissionError("denied")):
+            with self.assertRaises(ValueError):
+                cr.check_shared_mods(self.home / "mods")
+        with patch.object(Path, "iterdir", side_effect=PermissionError("denied")):
+            with self.assertRaises(ValueError):
+                cr.check_shared_mods(self.home / "mods")
+
+    def test_workshop_file_is_also_blocked(self):
+        (self.home / "mods" / "workshop-unknown").write_text("keep", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            cr.check_shared_mods(self.home / "mods")
+
+    def test_capture_requires_real_png_and_requested_crop(self):
+        shots = self.root / "shots"
+        shots.mkdir()
+        path = shots / "bad.png"
+        path.write_bytes(b"not a PNG")
+        invalid = cr.validate_capture({"file": str(path)}, shots)
+        self.assertEqual(invalid["evidence_status"], "failed")
+        good = fake_capture(set(), "good", None, shots)
+        self.assertEqual(cr.validate_capture(good, shots)["evidence_status"], "captured")
+        self.assertEqual(cr.validate_capture(good, shots, needs_crop=True)["evidence_status"], "failed")
+        good["printwindow_ok"] = False
+        self.assertEqual(cr.validate_capture(good, shots)["evidence_status"], "failed")
+
+    def test_unprocessed_shot_cannot_pass(self):
+        evidence = cr.assess_screenshots([{"kind": "SHOT"}], [])
+        status, _ = hr.overall_verdict({"status": "passed", "reason": "checks"},
+                                       {"status": "ok", "issues": []}, evidence)
+        self.assertEqual(status, "invalid")
+
+    def test_png_valid_checksums_with_undecodable_pixels_is_rejected(self):
+        shots = self.root / "shots"
+        shots.mkdir()
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        path = shots / "bad_pixels.png"
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" +
+                         chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) +
+                         chunk(b"IDAT", b"bad-zlib-stream") + chunk(b"IEND", b""))
+        self.assertEqual(cr.validate_capture({"file": str(path)}, shots)["evidence_status"], "failed")
+
     def test_client_storage_files(self):
         info = {"key": "_altwf_x_c0", "source": str(self.cmod)}
         log = cr.write_client_storage(self.root / "cs", "777", [info], {"sample_client_mod": {"size": 2}},
@@ -174,7 +298,8 @@ class UnitTests(Base):
         img = Image.new("RGB", (640, 360))
         out = cr.save_crop(img, {"cx": 640, "cy": 360, "half": 100, "screen_w": 1280, "screen_h": 720},
                            self.root / "c.png")
-        self.assertEqual(Image.open(out).size, (100, 100))
+        with Image.open(out) as crop:
+            self.assertEqual(crop.size, (100, 100))
 
     def test_requires_all_clients(self):
         self.assertTrue(cr.requires_all_clients(self.mod))

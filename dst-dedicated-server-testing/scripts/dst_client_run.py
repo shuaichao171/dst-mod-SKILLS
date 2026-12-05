@@ -8,6 +8,8 @@
 覆盖无头专服测不到的部分：客户端模组、UI、客户端↔服务端 RPC、物品栏/制作栏贴图、手持贴图、地面动画。
 
 做什么：
+0. 先只读检查游戏 mods/；有 workshop-* 条目、目录不可读或为重解析点时拒绝启动，
+   避免游戏自身清理用户既有模组。改用 --game-home 显式指定无这些条目的独立/干净游戏目录。
 1. 每次运行生成唯一 run_id。--mod 模组复制到 <DST_GAME_HOME>/mods/_altwf_<run_id>_<n> 并写进专服 modoverrides；
    --client-mod（client_only_mod）复制到 _altwf_<run_id>_c<n>，只写进隔离客户端的 modindex；
    另生成驱动模组 _altwf_<run_id>_runner（all_clients_require_mod，客户端进服时自动临时启用）。
@@ -22,6 +24,8 @@
 5. 结束：WM_CLOSE 关客户端（超时才结束本次进程）、c_shutdown(false) 关专服，删快照、steam_appid.txt、隔离客户端目录。
 
 结果：<out>/<run_id>/results/result.json、events.jsonl（带 side 字段），shots/，logs/。
+validation 分开记录行为断言、截图文件证据与进程收尾；截图失败为 invalid，异常退出/强杀为 interrupted。
+正常 WM_CLOSE / c_shutdown 且退出码为 0 可通过；截图文件通过仍需另做观感复核。
 状态与退出码：passed 0 / failed 1 / 环境或参数错误 2 / invalid 3 / interrupted 4 / 仅 --dry-run 0。
 需要：Windows、Steam 已登录运行、Pillow。可与你正在玩的联机版客户端并存（实测可多开；测试专服离线、只绑 127.0.0.1，
 不会和你玩的服冲突）：测试窗口启动不激活、压到最底层，抢了焦点就交还原窗口，测试进程默认低于正常优先级。
@@ -32,6 +36,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -64,6 +69,30 @@ priority = -1000000
 
 
 # ---------------------------------------------------------------- Steam / 客户端隔离目录
+
+def check_shared_mods(mods_root):
+    """只读预检；不能证明 workshop 条目不会被游戏清理时，拒绝启动。"""
+    mods_root = Path(mods_root)
+    alternative = "请显式用 --game-home 指向不含 workshop-* 的独立/干净游戏目录；不要删除或批量移动现有 mods。"
+    try:
+        info = mods_root.lstat()
+    except FileNotFoundError:
+        return {"status": "clear", "entries_checked": 0}
+    except OSError as exc:
+        raise ValueError("无法检查 mods 状态，未启动测试。" + alternative) from exc
+    try:
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("mods 是符号链接或重解析点，无法确认测试边界。" + alternative)
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("mods 不是目录。" + alternative)
+        entries = list(mods_root.iterdir())
+    except OSError as exc:
+        raise ValueError("无法完整检查 mods，未启动测试。" + alternative) from exc
+    risky = [entry.name for entry in entries if entry.name.casefold().startswith("workshop-")]
+    if risky:
+        raise ValueError(f"mods 中有 {len(risky)} 个 workshop-* 条目，客户端可能清理已有内容，已阻止启动。" + alternative)
+    return {"status": "clear", "entries_checked": len(entries)}
+
 
 def steam_account_id():
     """当前登录的 Steam 账号 32 位 ID（联机版 PersistUserStorage 的子目录名）。"""
@@ -227,6 +256,52 @@ def safe_name(name):
     return re.sub(r"[^\w.-]+", "_", str(name))[:80] or "shot"
 
 
+def validate_capture(record, shots_dir, needs_crop=False):
+    """验证本次实际 PNG；捕获工具返回文件名不等于截图成功。"""
+    from PIL import Image
+    record = dict(record)
+    problems = []
+    if record.get("error"):
+        problems.append(str(record["error"]))
+    if record.get("printwindow_ok") is False:
+        problems.append("PrintWindow 返回失败")
+    keys = ("file", "crop_file") if needs_crop else ("file",)
+    for key in keys:
+        value = record.get(key)
+        if not value:
+            problems.append(f"缺少 {key}")
+            continue
+        path = Path(value).resolve()
+        try:
+            path.relative_to(shots_dir.resolve())
+            with Image.open(path) as image:
+                if image.format != "PNG":
+                    raise ValueError("不是 PNG")
+                image.verify()
+            with Image.open(path) as image:
+                image.load()  # verify 只检查块结构/校验和；还必须实际解码像素
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            problems.append(f"{key} 不可用：{type(exc).__name__}")
+    record["evidence_status"] = "failed" if problems else "captured"
+    record["evidence_issues"] = problems
+    return record
+
+
+def assess_screenshots(events, records):
+    requested = sum(event["kind"] == "SHOT" for event in events)
+    issues = []
+    if requested != len(records):
+        issues.append(f"请求 {requested} 张，实际处理 {len(records)} 张")
+    for record in records:
+        if record.get("evidence_status") != "captured":
+            issues.append(f"{record.get('name', 'shot')}: " + "; ".join(
+                record.get("evidence_issues") or ["截图未验证"]))
+    return {"status": "failed" if issues else "captured" if requested else "not_requested",
+            "requested": requested,
+            "captured": sum(record.get("evidence_status") == "captured" for record in records),
+            "visual_review": "pending" if requested else "not_requested", "issues": issues}
+
+
 def priority_flag(name):
     if os.name != "nt":
         return 0
@@ -388,6 +463,7 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
     if not args.game_home and not os.environ.get("DST_GAME_HOME"):
         raise ValueError("需要 --game-home 或环境变量 DST_GAME_HOME")
     mods_root = game_home / "mods"
+    mods_preflight = check_shared_mods(mods_root)
     for f in filter(None, (args.server_behavior, args.client_behavior)):
         if not Path(f).is_file():
             raise ValueError(f"行为脚本不存在：{f}")
@@ -422,6 +498,7 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
               "build": None, "mods": [], "client_mods": [], "runner": None, "ports": None, "server": None,
               "client": None, "checks": [], "metrics": [], "shots": [], "asset_errors": [], "first_errors": {},
               "notes": [], "client_storage": marker, "steam_appid": None, "staged_removed": False,
+              "mods_preflight": mods_preflight,
               "limits": "截图需人工或识图代理复核观感；断言只覆盖脚本写到的控件、贴图与动画"}
     version = game_home / "version.txt"
     if version.is_file():
@@ -436,6 +513,7 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
 
     capture = capture or capture_window
     staged, server, client, handles, created_appid = [], None, None, [], None
+    observed_client_pids = set()
     sstate = H.LogState(run_id)
     cstate = ClientLog(run_id, args.ignore_asset_error)
     events_file = open(results / "events.jsonl", "w", encoding="utf-8")
@@ -494,6 +572,7 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
         handles.append(sout)
         flags = (subprocess.CREATE_NO_WINDOW | priority_flag(args.priority)) if os.name == "nt" else 0
         t0 = time.time()
+        check_shared_mods(mods_root)
         server = subprocess.Popen(scmd, cwd=None if server_cmd_override else str(Path(scmd[0]).parent),
                                   stdin=subprocess.PIPE, stdout=sout, stderr=subprocess.STDOUT, creationflags=flags)
         result["server"] = {"pid": server.pid, "command": scmd, "started_at": now_iso()}
@@ -512,16 +591,19 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
         if client_cmd_override:
             ccmd = client_cmd_override + ccmd[1:]
         t1 = time.time()
-        guard = FocusGuard(enabled=args.quiet_window)
+        guard = FocusGuard(enabled=args.quiet_window and not client_cmd_override)
         popen_kw = {}
         if os.name == "nt":
-            popen_kw["creationflags"] = priority_flag(args.priority)
+            popen_kw["creationflags"] = priority_flag(args.priority) | (
+                subprocess.CREATE_NO_WINDOW if client_cmd_override else 0)
             if args.quiet_window:  # 启动时不激活窗口，不打断正在玩的游戏
                 si = subprocess.STARTUPINFO()
                 si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
                 si.wShowWindow = 4  # SW_SHOWNOACTIVATE
                 popen_kw["startupinfo"] = si
+        check_shared_mods(mods_root)
         client = subprocess.Popen(ccmd, cwd=str(game_home) if client_cmd_override else str(exe.parent), **popen_kw)
+        observed_client_pids.add(client.pid)
         result["client"] = {"pid": client.pid, "command": ccmd, "started_at": now_iso()}
         missing_since, stop_at = None, None
         while True:
@@ -533,7 +615,14 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
                 crop = ev.get("crop")
                 if crop:
                     crop = {**crop, "screen_w": ev.get("screen", {}).get("w"), "screen_h": ev.get("screen", {}).get("h")}
-                rec = capture(our_pids(marker, client), ev.get("name"), crop, shots)
+                try:
+                    pids = our_pids(marker, client)
+                    observed_client_pids.update(pids)
+                    rec = capture(pids, ev.get("name"), crop, shots)
+                    rec = validate_capture(rec, shots, needs_crop=bool(crop))
+                except Exception as exc:  # 截图边界失败要记录；不能让行为断言掩盖缺失证据
+                    rec = {"name": ev.get("name"), "error": str(exc), "evidence_status": "failed",
+                           "evidence_issues": [f"截图异常：{type(exc).__name__}"]}
                 result["shots"].append(rec)
                 log(f"截图 {rec.get('name')} {rec.get('error') or rec.get('warning') or 'ok'}")
             now = time.time()
@@ -557,7 +646,9 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
                 break
             # 客户端如经 Steam 重启会换 PID：按命令行里的隔离目录找，消失 30 秒才算退出
             if client.poll() is not None:
-                if our_pids(marker):
+                pids = our_pids(marker)
+                observed_client_pids.update(pids)
+                if pids:
                     missing_since = None
                 elif missing_since is None:
                     missing_since = now
@@ -572,10 +663,15 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
         if "guard" in locals():
             result["focus"] = guard.report()
         if client is not None:
+            observed_client_pids.update(our_pids(marker, client))
+            result["client"]["shutdown_requested"] = bool(our_pids(marker, client))
             forced = close_client(marker, client)
-            result["client"].update(ended_at=now_iso(), forced_kill=forced)
+            result["client"].update(ended_at=now_iso(), forced_kill=forced, exit_code=client.poll(),
+                                     remaining_pids=sorted(our_pids(marker, client)),
+                                     untracked_exit=bool(observed_client_pids - {client.pid}))
         if server is not None:
             if server.poll() is None:
+                result["server"]["shutdown_requested"] = True
                 try:
                     server.stdin.write(b"c_shutdown(false)\n")
                     server.stdin.flush()
@@ -585,7 +681,10 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
                     server.wait(10)
                     result["server"]["forced_kill"] = True
             if server.stdin:
-                server.stdin.close()
+                try:
+                    server.stdin.close()
+                except OSError:  # 已退出专服的管道可能仍留有待刷新的关服命令
+                    pass
             result["server"].update(exit_code=server.returncode, ended_at=now_iso())
         if server is not None:
             spos = tail(server_log, spos, sstate, ssink, final=True)
@@ -617,9 +716,15 @@ def run(args, server_cmd_override=None, client_cmd_override=None, capture=None):
              "server_missing": [k for k in server_expected if k not in sstate.loaded],
              "client_missing": [k for k in client_expected if k not in cstate.loaded]}
     if result["runner"] is None:
-        result["status"], result["reason"] = "interrupted", "准备阶段失败：" + "; ".join(result["notes"])
+        status, reason = "interrupted", "准备阶段失败：" + "; ".join(result["notes"])
     else:
-        result["status"], result["reason"] = decide(sides, bool(args.server_behavior), timed_out, result["notes"])
+        status, reason = decide(sides, bool(args.server_behavior), timed_out, result["notes"])
+    result["validation"] = {
+        "behavior": {"status": status, "reason": reason},
+        "screenshots": assess_screenshots(cstate.events, result["shots"]),
+        "processes": H.assess_processes({"server": result["server"], "client": result["client"]}),
+    }
+    result["status"], result["reason"] = H.overall_verdict(**result["validation"])
     result["checks"] = [{"side": n, **e} for n, st in (("server", sstate), ("client", cstate))
                         for e in st.events if e["kind"] == "CHECK"]
     result["metrics"] = [{"side": n, **e} for n, st in (("server", sstate), ("client", cstate))

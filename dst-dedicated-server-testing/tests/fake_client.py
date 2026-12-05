@@ -1,7 +1,7 @@
 """测试用假客户端：按 dst_client_run.py 传入的隔离目录写出与原生客户端日志同格式的行。
 
 工作目录是假游戏根目录（mods/ 在其下）；run_id 取隔离存储目录名。
-FAKE_CLIENT_MODE：pass（默认）/ fail / asset / noready / missing / scripterror / nodone
+FAKE_CLIENT_MODE：pass（默认）/ fail / asset / noready / missing / scripterror / nodone / exit_after_done / shutdown_hang
 """
 import os
 import re
@@ -56,4 +56,8 @@ if mode == "scripterror":
 if mode != "nodone":
     say(tag + 'DONE {"passed":1,"failed":0}')
 time.sleep(0.5 if mode != "nodone" else 30)
+if mode == "exit_after_done":
+    sys.exit(17)
+if mode == "shutdown_hang":
+    time.sleep(30)
 sys.exit(0)

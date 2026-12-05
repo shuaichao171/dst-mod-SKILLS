@@ -1,6 +1,6 @@
 """测试用假专服：按 dst_headless_run.py 传入的参数找到集群目录，写出与原生日志同格式的行。
 
-FAKE_MODE：pass（默认）/ fail / nodone / luaerror / missing / invalid / noassert
+FAKE_MODE：pass（默认）/ fail / nodone / luaerror / missing / invalid / noassert / exit_after_done / shutdown_hang
 """
 import os
 import re
@@ -45,10 +45,14 @@ if mode not in ("noassert", "invalid"):
     say(tag + 'METRIC {"name":"hp","value":25}')
 if mode != "nodone":
     say(tag + 'DONE {"passed":1,"failed":0}')
+if mode == "exit_after_done":
+    sys.exit(17)
 
 for line in sys.stdin:
     if "c_shutdown" in line:
         say("Shutting down")
+        if mode == "shutdown_hang":
+            time.sleep(30)
         break
 time.sleep(0.2)
 sys.exit(0)

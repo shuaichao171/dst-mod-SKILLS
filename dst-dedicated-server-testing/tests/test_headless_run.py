@@ -82,6 +82,19 @@ class FlowTests(Base):
         result, _ = self.run_fake("fail")
         self.assertEqual(result["status"], "failed")
 
+    def test_nonzero_exit_after_done_is_not_passed(self):
+        result, _ = self.run_fake("exit_after_done")
+        self.assertEqual(result["validation"]["behavior"]["status"], "passed")
+        self.assertEqual(result["process"]["exit_code"], 17)
+        self.assertEqual(result["validation"]["processes"]["status"], "abnormal")
+        self.assertEqual(result["status"], "interrupted")
+
+    def test_forced_shutdown_after_done_is_not_passed(self):
+        result, _ = self.run_fake("shutdown_hang", shutdown_timeout=1)
+        self.assertEqual(result["validation"]["behavior"]["status"], "passed")
+        self.assertTrue(result["process"]["forced_kill"])
+        self.assertEqual(result["status"], "interrupted")
+
     def test_lua_error_after_ready_fails_even_if_checks_pass(self):
         result, _ = self.run_fake("luaerror")
         self.assertEqual(result["status"], "failed")
@@ -124,6 +137,19 @@ class FlowTests(Base):
 
 
 class UnitTests(Base):
+    def test_normal_requested_shutdown_is_healthy(self):
+        report = hr.assess_processes({"server": {"exit_code": 0, "shutdown_requested": True}})
+        self.assertEqual(report["status"], "ok")
+        status, _ = hr.overall_verdict({"status": "passed", "reason": "checks passed"}, report)
+        self.assertEqual(status, "passed")
+
+    def test_decide_rejects_nonzero_and_forced_exit(self):
+        state = hr.LogState("r")
+        for line in ('READY {}', 'CHECK {"ok":true}', 'DONE {}'):
+            state.feed('[ALTTEST r] ' + line)
+        self.assertEqual(hr.decide(state, [], False, 17)[0], "interrupted")
+        self.assertEqual(hr.decide(state, [], False, 0, forced_kill=True)[0], "interrupted")
+
     def test_remove_owned_refuses_foreign_dirs(self):
         other = self.home / "mods" / "someone_elses_mod"
         other.mkdir()

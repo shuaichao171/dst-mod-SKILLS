@@ -29,21 +29,21 @@ python scripts/dst_headless_run.py --mod <依赖模组> --mod <被测模组> --b
 
 - 每次生成唯一 run_id；被测模组以 SHA-256 清单校验后复制到 `mods/_altwf_<run_id>_<n>`，另生成测试驱动模组；独立集群、独立 ugc 目录、仅局域网合法端口（10998–11018）。
 - 行为脚本用全局 `TEST`：`Check / Equal / Near / Metric / Log / Spawn / After / Invalid / Done`，全部断言之后必须 `TEST.Done()`。
-- 判定：passed / failed（断言失败、脚本报错或就绪后日志出现 LUA ERROR）/ invalid（被测模组没加载、标记无效或零断言）/ interrupted（超时或进程提前退出）。结果在 `<out>/<run_id>/results/result.json` 与 `events.jsonl`，原始日志在 `logs/`。
+- 判定：passed / failed（断言失败、脚本报错或就绪后日志出现 LUA ERROR）/ invalid（被测模组没加载、标记无效或零断言）/ interrupted（超时、进程提前退出、非零退出或强制结束）。`result.json` 的 `validation` 分开记录行为结果和进程收尾；正常请求关服并以 0 退出不算异常，收到 DONE 不会掩盖异常退出。结果在 `<out>/<run_id>/results/result.json` 与 `events.jsonl`，原始日志在 `logs/`。
 - 结束时发 `c_shutdown(false)`，超时才终止本次启动的进程；默认删除本次复制到 `mods/` 的快照（`--keep-staged` 保留）。`--list-stale` / `--remove-stale` 只处理本工具前缀 `_altwf_` 的遗留目录。
 - 用 `--mod-config` 传配置项，`--allow-sandbox-escape` 仅在模组确需读写集群目录外文件时使用。洞穴、多分片和真实客户端仍按下方工作流手工编排。
 - 离线测试（假专服 / 假客户端，覆盖两个脚本）：`python -m unittest discover -s dst-dedicated-server-testing/tests`；真机冒烟样例：`tests/fixtures/sample_mod` + `tests/fixtures/smoke_behavior.lua`（build 761239 实测约 80 秒通过）。
 
 ## 隔离客户端测试脚本
 
-需要客户端时用 `scripts/dst_client_run.py`：专服与无头脚本相同；另以独立存储启动图形客户端，自动连服选人，两端各跑一个行为脚本并截图：
+需要客户端时用 `scripts/dst_client_run.py`：先检查所选游戏目录的 `mods/`。发现任何 `workshop-*` 条目、目录不可读或为重解析点时，在复制快照或启动进程前拒绝运行；显式用 `--game-home` 指定无这些条目的独立/干净游戏目录，不删除或批量移动用户现有模组。预检通过后，专服与无头脚本相同，另以独立存储启动图形客户端，自动连服选人，两端各跑一个行为脚本并截图：
 
 ```text
 python scripts/dst_client_run.py --mod <被测模组> [--client-mod <纯客户端模组>] [--server-behavior server.lua] --client-behavior client.lua --out <项目>/_ai_work/client
 ```
 
 - 客户端 TEST API 在无头 API 之外增加 `CheckWidget / CheckInventoryImage / CheckRecipeIcon / CheckAnim / CheckGroundContact / CheckSymbolOverride / FindEntity / FindEntityAt / OpenCrafting / FocusCamera / Shot`；服务端增加 `TEST.player / SpawnNearPlayer / SpawnAtPlayer / Give / Equip`；两端用 `Signal / WaitSignal` 同步。
-- 判定在无头规则上增加：客户端没进世界为中断，客户端没加载应有模组为无效，客户端就绪后日志出现资源缺失为失败。截图在 `shots/`，断言之外的观感交给人工或识图代理 `vision` 复核。
+- 判定在无头规则上增加：客户端没进世界为中断，客户端没加载应有模组为无效，客户端就绪后日志出现资源缺失为失败。请求的截图捕获失败、PNG 损坏或裁剪缺失时为无效，不能整体 passed；`validation` 分开记录行为、截图证据与进程收尾。截图在 `shots/`；文件捕获成功不等于观感已验收，仍需人工或当前宿主图片能力复核。
 - 运行期间会开一个游戏窗口，可与你正在玩的联机版客户端并存：默认不激活、窗口置底、抢到焦点立即归还，并以低优先级运行；临时 `bin64/steam_appid.txt` 和隔离客户端目录在结束时删除。`--out` 保持短路径。前提、API、贴地判定和对本机的影响详见 [references/client-workflow.md](references/client-workflow.md)。
 - 真机样例：`tests/fixtures/client_sample/`（正例 34 项断言 + 5 张截图；反例验证缺资源与悬空会判失败）。
 

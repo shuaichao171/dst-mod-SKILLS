@@ -338,7 +338,7 @@ def tail(path, pos, state, final=False):
     return pos + cut
 
 
-def decide(state, expected_keys, timed_out, exit_code):
+def decide_behavior(state, expected_keys, timed_out, exit_code):
     checks = [e for e in state.events if e["kind"] == "CHECK"]
     failed_checks = [c for c in checks if not c.get("ok")]
     missing = [k for k in expected_keys if k not in state.loaded]
@@ -361,6 +361,49 @@ def decide(state, expected_keys, timed_out, exit_code):
     if not checks:
         return "invalid", "行为脚本没有任何断言"
     return "passed", f"{len(checks)} 项断言全部通过"
+
+
+def assess_processes(processes):
+    """进程收尾独立于行为断言；正常请求退出且退出码为 0 不算异常。"""
+    details, issues = {}, []
+    for side, process in processes.items():
+        if process is None:
+            details[side] = {"status": "not_started"}
+            issues.append(f"{side} 未启动")
+            continue
+        reasons = []
+        if process.get("forced_kill"):
+            reasons.append("正常关闭未完成，已强制结束")
+        if process.get("remaining_pids"):
+            reasons.append("本次进程尚未全部退出")
+        if process.get("untracked_exit"):
+            reasons.append("客户端换 PID，无法核验后继进程退出码")
+        code = process.get("exit_code")
+        if code is None:
+            reasons.append("没有可核验的退出码")
+        elif code != 0:
+            reasons.append(f"退出码 {code}")
+        details[side] = {"status": "abnormal" if reasons else "ok", "exit_code": code,
+                         "shutdown_requested": bool(process.get("shutdown_requested")), "issues": reasons}
+        issues.extend(f"{side}: {reason}" for reason in reasons)
+    return {"status": "abnormal" if issues else "ok", "details": details, "issues": issues}
+
+
+def overall_verdict(behavior, processes, screenshots=None):
+    """保留已证实的行为失败，同时禁止缺少证据或异常收尾的运行整体通过。"""
+    if behavior["status"] != "passed":
+        return behavior["status"], behavior["reason"]
+    if processes["status"] != "ok":
+        return "interrupted", "行为断言通过，但进程收尾异常：" + "; ".join(processes["issues"])
+    if screenshots is not None and screenshots["status"] == "failed":
+        return "invalid", "行为断言通过，但截图证据不完整：" + "; ".join(screenshots["issues"])
+    return behavior["status"], behavior["reason"]
+
+
+def decide(state, expected_keys, timed_out, exit_code, forced_kill=False):
+    status, reason = decide_behavior(state, expected_keys, timed_out, exit_code)
+    processes = assess_processes({"server": {"exit_code": exit_code, "forced_kill": forced_kill}})
+    return overall_verdict({"status": status, "reason": reason}, processes)
 
 
 # ---------------------------------------------------------------- 主流程
@@ -468,6 +511,7 @@ def run(args, server_cmd_override=None):
                                         (not state.ready and elapsed > args.startup_timeout)):
                 timed_out = not state.done
                 shutdown_at = time.time()
+                result["process"]["shutdown_requested"] = proc.poll() is None
                 try:
                     proc.stdin.write(b"c_shutdown(false)\n")
                     proc.stdin.flush()
@@ -491,7 +535,10 @@ def run(args, server_cmd_override=None):
         result["process"].update(exit_code=proc.returncode, ended_at=now_iso(),
                                  ready_after_s=round(ready_at - started, 1) if ready_at else None)
         expected = [info["key"] for info in result["mods"]] + [runner["key"]]
-        result["status"], result["reason"] = decide(state, expected, timed_out, proc.returncode)
+        status, reason = decide_behavior(state, expected, timed_out, proc.returncode)
+        result["validation"] = {"behavior": {"status": status, "reason": reason},
+                                "processes": assess_processes({"server": result["process"]})}
+        result["status"], result["reason"] = overall_verdict(**result["validation"])
         result["loaded_mods"] = sorted(set(state.loaded))
         result["checks"] = [e for e in state.events if e["kind"] == "CHECK"]
         result["metrics"] = [e for e in state.events if e["kind"] == "METRIC"]
@@ -502,7 +549,10 @@ def run(args, server_cmd_override=None):
             proc.kill()
             proc.wait(10)
         if proc is not None and proc.stdin:
-            proc.stdin.close()
+            try:
+                proc.stdin.close()
+            except OSError:  # 进程已退出时，Windows 仍可能在刷新管道缓冲区时报错
+                pass
         for h in handles:
             h.close()
         if not args.keep_staged:
