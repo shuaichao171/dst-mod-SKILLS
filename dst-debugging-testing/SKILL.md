@@ -42,10 +42,10 @@ description: Diagnose and test Don't Starve Together mods. Use when investigatin
 `scripts/dst_lua_check.py <模组目录>`（`--json` 输出完整报告，`--with <依赖模组>` 可重复）：
 
 - **Lua 5.1 语法**：优先用 lupa 自带的 Lua 5.1 编译（与游戏同版本，只编译不执行），没有时用 luaparser。默认只扫游戏会加载的范围（根目录 `*.lua`、`scripts/`、`modimport` 引用的文件），`--all` 扫全部；`_ai_work/` 总是排除。
-- **组件方法声明**：核对 `components.X:Method(` / `replica.X:Method(` 能否在模组自己的组件、依赖模组或原版源码（默认读 `DST_GAME_HOME` 的 scripts.zip）里找到定义，含别名赋值和 `Class(Base, ...)` 父类。`DECLARED` 只说明方法存在，不检查端别和参数；`NEEDS_REVIEW` 要人工追踪（引擎原生组件、补丁、拼写），不等于 Bug。最有价值的两类提示是“主组件有、replica 没有”和“只有 replica 有”。
+- **组件方法声明**：核对 `components.X:Method(` / `replica.X:Method(` 能否在模组自己的组件、依赖模组或原版源码（默认读 `DST_GAME_HOME` 的 scripts.zip）里找到可调用声明证据。支持常见函数声明、已确认的函数别名和 `Class(Base, ...)` 父类；按局部作用域、返回对象和赋值顺序核对，数字、布尔、`nil`、未知表达式与后续覆盖不能当作方法。`DECLARED` 不检查端别和参数；`NEEDS_REVIEW` 要人工追踪（动态赋值、引擎原生组件、补丁、拼写等），不等于 Bug。最有价值的两类提示是“主组件有、replica 没有”和“只有 replica 有”。有限静态子集及边界见 [方法声明核对](references/method-declarations.md)。
 - 退出码：有语法错误为 1；`--strict` 时 NEEDS_REVIEW 也为 1。离线测试：`python -m unittest discover -s dst-debugging-testing/tests`。
 
-静态检查通过只说明能编译、调用的方法有定义，不能证明运行行为；报告里与无头测试、客户端验证分开写。
+语法编译通过与方法声明核对分别看报告；普通模式允许 `NEEDS_REVIEW`，缺语法后端时会注明跳过。`DECLARED` 只代表静态声明证据，不能证明运行行为；报告里与无头测试、客户端验证分开写。
 
 ## 按需资源
 

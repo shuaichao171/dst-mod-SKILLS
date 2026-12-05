@@ -8,7 +8,7 @@
 语法：优先用 lupa 自带的 Lua 5.1（与游戏同版本，只编译不执行），其次 luaparser；都没有时跳过并注明。
 声明核对：扫描 `components.X:Method(` 与 `replica.X:Method(`，到模组自己的 scripts/components/
 和原版源码里找 X.lua / X_replica.lua 的方法定义。
-- DECLARED：查到了定义，只说明方法存在，不检查参数、端别或运行时是否已添加该组件。
+- DECLARED：在返回组件上查到可调用声明证据，不检查参数、端别或运行时是否已添加该组件。
 - NEEDS_REVIEW：没查到或无法确定（引擎原生组件、继承、依赖模组、PostInit 补丁等），需要人工追踪，不等于 Bug。
 
 组件定义的查找顺序：被测模组自己的 scripts/ > --with 指定的依赖模组 > 原版源码。
@@ -25,15 +25,15 @@ import sys
 import zipfile
 from pathlib import Path
 
+from lua_declarations import declared_methods
+
 DEFAULT_EXCLUDES = ("_ai_work", ".git", "node_modules")
 CALL_RE = re.compile(r"\b(components|replica)\s*\.\s*([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)\s*\(")
-DECL_RES = (
-    re.compile(r"\bfunction\s+[A-Za-z_][\w.]*[:.]([A-Za-z_]\w*)\s*\("),   # function Health:DoDelta(
-    # Health.DoDelta = function / Combat.CancelAttack = Combat.ResetCooldown / self.Foo = function
-    re.compile(r"^[ \t]*[A-Za-z_]\w*\s*\.\s*([A-Za-z_]\w*)\s*=(?!=)", re.M),
+# Patch hints never grant DECLARED; keep their deliberately broad wording separate.
+PATCH_RES = (
+    re.compile(r"\bfunction\s+[A-Za-z_][\w.]*[:.]([A-Za-z_]\w*)\s*\("),
+    re.compile(r"\b[A-Za-z_]\w*\s*\.\s*([A-Za-z_]\w*)\s*=(?!=)"),
 )
-BASE_RE = re.compile(r"\bClass\s*\(\s*([A-Za-z_]\w*)\s*,")
-REQUIRE_RE = re.compile(r"""\blocal\s+([A-Za-z_]\w*)\s*=\s*require\s*\(?\s*["']components/(\w+)["']""")
 MODIMPORT_RE = re.compile(r"""\bmodimport\s*\(?\s*["']([^"']+)["']""")
 # 标准 Lua 5.1 的编译期上限，DST 引擎放宽了（原版 weather.lua 也会触发），只作提示
 ENGINE_LIMIT_ERRORS = ("has more than 60 upvalues",)
@@ -153,18 +153,6 @@ class VanillaSource:
         return None
 
 
-def declared_methods(text):
-    """返回 (方法名集合, 父类变量名, 父类对应的 components 模块名或 None)。"""
-    code = strip_lua(text)
-    names = set()
-    for rx in DECL_RES:
-        names.update(rx.findall(code))
-    base = BASE_RE.search(code)
-    base_name = base.group(1) if base else None
-    requires = dict(REQUIRE_RE.findall(text))
-    return names, base_name, requires.get(base_name)
-
-
 # ---------------------------------------------------------------- 主流程
 
 def loaded_scope(root):
@@ -230,14 +218,16 @@ def run_check(targets, vanilla, excludes=DEFAULT_EXCLUDES, scan_all=False, deps=
                 report["syntax_errors"].append({"file": str(f), "error": str(err)})
         code = strip_lua(text)
         stripped[f] = code
-        for rx in DECL_RES:  # 模组里任何方法定义/赋值都可能是对组件的补丁
-            mod_assigned.update(rx.findall(code))
+        for pattern in PATCH_RES:
+            mod_assigned.update(pattern.findall(code))
 
     cache = {}
 
     def module(rel, mod_root, depth=0):
         key = (rel, mod_root)
         if key not in cache:
+            # Cyclic imports are unresolved, not recursive proof of inherited methods.
+            cache[key] = ((set(), None, None), None)
             text, origin = None, None
             dep_hit = next((d for d in deps if (Path(d) / "scripts" / rel).is_file()), None)
             if mod_root is not None and (mod_root / "scripts" / rel).is_file():
@@ -247,9 +237,13 @@ def run_check(targets, vanilla, excludes=DEFAULT_EXCLUDES, scan_all=False, deps=
             else:
                 text = vanilla.read(rel)
                 origin = "vanilla" if text is not None else None
-            names, base, base_mod = declared_methods(text) if text is not None else (set(), None, None)
-            if base_mod and depth < 4:  # 合并父类方法：Class(Base, ...) 且 Base = require("components/x")
-                names = names | module(f"components/{base_mod}.lua", mod_root, depth + 1)[0][0]
+            def resolve_parent(name):
+                return module(f"components/{name}.lua", mod_root, depth + 1)[0][0] if depth < 4 else set()
+
+            names, base, base_mod = declared_methods(text, resolve_parent) if text is not None else (set(), None, None)
+            if base_mod and depth < 4:
+                # Inheritance is applied before child assignments, so scalar/dynamic
+                # child overrides cannot be resurrected by an unconditional union.
                 base = None
             cache[key] = ((names, base, base_mod), origin)
         return cache[key]
@@ -277,7 +271,7 @@ def run_check(targets, vanilla, excludes=DEFAULT_EXCLUDES, scan_all=False, deps=
                 elif method in mod_assigned:
                     entry["reason"] = "模组里有同名方法定义或赋值，可能是对该组件的补丁，需人工确认"
                 else:
-                    entry["reason"] = f"{origin}:{rel} 中没有找到 {method} 的定义"
+                    entry["reason"] = f"{origin}:{rel} 中未确认 {method} 的可调用声明（可能未定义、被覆盖或超出静态分析范围）"
             report["calls"].append(entry)
     report["summary"] = {
         "syntax_errors": len(report["syntax_errors"]),
