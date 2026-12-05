@@ -6,12 +6,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import statistics
 import struct
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Iterable, Literal
 
@@ -20,6 +22,7 @@ AuditMode = Literal["source", "baked"]
 WINDOWS_DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}) | frozenset(
     prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³"
 )
+NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 @dataclass
@@ -78,19 +81,55 @@ def read_png_size(path: Path) -> tuple[int, int] | None:
     return struct.unpack(">II", header[16:24])
 
 
-def as_float(value: str | None, default: float) -> float:
-    try:
-        return float(value) if value is not None else default
-    except ValueError:
+def as_float(value: str | None, default: float, name: str = "number") -> float:
+    """Defaults apply only to omitted attributes, never malformed explicit values."""
+    if value is None:
         return default
+    if not NUMBER.fullmatch(value.strip()):
+        raise ValueError(f"SCML {name} must be a finite number: {value!r}")
+    try:
+        parsed = float(value)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError(f"SCML {name} must be a finite number: {value!r}") from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"SCML {name} must be a finite number: {value!r}")
+    return parsed
+
+
+def id_key(value: str | None, *, parent: bool = False) -> str | None:
+    """Canonical integer ID, without float rounding or a fixed ID-size limit."""
+    if value is None:
+        return None
+    match = re.fullmatch(r"([+-]?)([0-9]+)", value.strip())
+    if not match:
+        return None
+    sign, digits = match.groups()
+    digits = digits.lstrip("0") or "0"
+    if sign == "-" and digits != "0":
+        return "-1" if parent and digits == "1" else None
+    return digits
+
+
+def image_dimension(value: str | None) -> int | None:
+    """Accept exact positive integral values, not a rounded/truncated float prefix."""
+    if value is None or not NUMBER.fullmatch(value.strip()):
+        return None
+    try:
+        parsed = Decimal(value.strip())
+        if (not parsed.is_finite() or not math.isfinite(float(parsed)) or parsed <= 0
+                or parsed != parsed.to_integral_value()):
+            return None
+        return int(parsed)
+    except (InvalidOperation, ValueError, OverflowError):
+        return None
 
 
 def count_invalid_or_duplicate_ids(elements: Iterable[ET.Element]) -> int:
     seen: set[str] = set()
     invalid = 0
     for element in elements:
-        element_id = element.get("id")
-        if not element_id or element_id in seen:
+        element_id = id_key(element.get("id"))
+        if element_id is None or element_id in seen:
             invalid += 1
         else:
             seen.add(element_id)
@@ -135,7 +174,7 @@ def read_time(value: str | None, default: int = 0) -> int | float:
     """Read finite nonnegative milliseconds without truncating fractional source keys."""
     if value is None:
         return default
-    parsed = float(value)
+    parsed = as_float(value, float(default), "time")
     if not math.isfinite(parsed) or parsed < 0:
         raise ValueError(f"SCML time must be finite and nonnegative: {value!r}")
     return int(parsed) if parsed.is_integer() else parsed
@@ -148,13 +187,14 @@ def is_on_grid(time: int | float, interval: int | float) -> bool:
 
 def validate_parents(refs: list[ET.Element], bones: list[ET.Element], report: FileReport) -> None:
     """Parents are bone_ref IDs in this mainline key, never timeline/object IDs."""
-    bone_map = {ref.get("id", ""): ref for ref in bones}
+    bone_map = {key: ref for ref in bones if (key := id_key(ref.get("id"))) is not None}
     for ref in refs:
-        parent = ref.get("parent")
-        if parent not in (None, "-1") and parent not in bone_map:
+        raw_parent = ref.get("parent")
+        parent = id_key(raw_parent, parent=True)
+        if raw_parent is not None and parent != "-1" and (parent is None or parent not in bone_map):
             report.broken_references += 1
             report.warnings.append(
-                f"{ref.tag} {ref.get('id')}: parent {parent!r} is not a bone_ref in this mainline key"
+                f"{ref.tag} {ref.get('id')}: parent {raw_parent!r} is not a bone_ref in this mainline key"
             )
 
     # Follow parent links iteratively so deeply nested valid rigs need no recursion.
@@ -168,7 +208,7 @@ def validate_parents(refs: list[ET.Element], bones: list[ET.Element], report: Fi
                 report.warnings.append(f"bone_ref {current}: cyclic parent chain")
                 break
             chain.add(current)
-            current = bone_map[current].get("parent")
+            current = id_key(bone_map[current].get("parent"), parent=True)
         completed.update(chain)
 
 
@@ -187,24 +227,28 @@ def analyze_file(
     image_map: dict[tuple[str, str], ET.Element] = {}
     pivots_outside = 0
     for folder in root.findall("folder"):
-        folder_id = folder.get("id", "")
+        folder_id = id_key(folder.get("id"))
         images = folder.findall("file")
         report.invalid_or_duplicate_ids += count_invalid_or_duplicate_ids(images)
         for image in images:
             report.image_files += 1
-            image_map[(folder_id, image.get("id", ""))] = image
+            image_id = id_key(image.get("id"))
+            if folder_id is not None and image_id is not None:
+                image_map[(folder_id, image_id)] = image
             image_name = image.get("name", "")
             unsafe_image_path = is_unsafe_image_path(image_name)
             if unsafe_image_path:
                 report.unsafe_image_paths += 1
             declared = (
-                int(as_float(image.get("width"), -1)),
-                int(as_float(image.get("height"), -1)),
+                image_dimension(image.get("width")),
+                image_dimension(image.get("height")),
             )
-            if declared[0] <= 0 or declared[1] <= 0:
+            valid_dimensions = all(value is not None for value in declared)
+            if not valid_dimensions:
                 report.invalid_image_dimensions += 1
-            px = as_float(image.get("pivot_x"), 0.0)
-            py = as_float(image.get("pivot_y"), 1.0)
+                report.warnings.append(f"{image_name}: width/height must be finite positive integers")
+            px = as_float(image.get("pivot_x"), 0.0, "file pivot_x")
+            py = as_float(image.get("pivot_y"), 1.0, "file pivot_y")
             if not (0.0 <= px <= 1.0 and 0.0 <= py <= 1.0):
                 pivots_outside += 1
             if check_images and not unsafe_image_path:
@@ -222,7 +266,7 @@ def analyze_file(
                     report.missing_images += 1
                     report.warnings.append(f"{image_name}: missing or invalid PNG")
                 else:
-                    if actual != declared:
+                    if valid_dimensions and actual != declared:
                         report.dimension_mismatches += 1
                         report.warnings.append(
                             f"{image_name}: declared {declared[0]}x{declared[1]}, "
@@ -261,7 +305,8 @@ def analyze_file(
 
         timeline_elements = animation.findall("timeline")
         report.invalid_or_duplicate_ids += count_invalid_or_duplicate_ids(timeline_elements)
-        timelines = {timeline.get("id", ""): timeline for timeline in timeline_elements}
+        timelines = {key: timeline for timeline in timeline_elements
+                     if (key := id_key(timeline.get("id"))) is not None}
         timeline_keys: dict[str, dict[str, int | float]] = {}
         timeline_types = {
             timeline_id: timeline.get("object_type", "sprite")
@@ -284,7 +329,8 @@ def analyze_file(
             keys = timeline.findall("key")
             report.invalid_or_duplicate_ids += count_invalid_or_duplicate_ids(keys)
             timeline_keys[timeline_id] = {
-                key.get("id", ""): read_time(key.get("time")) for key in keys
+                key_id: read_time(key.get("time")) for key in keys
+                if (key_id := id_key(key.get("id"))) is not None
             }
         mainline_keys = animation.findall("mainline/key")
         report.invalid_or_duplicate_ids += count_invalid_or_duplicate_ids(mainline_keys)
@@ -306,8 +352,8 @@ def analyze_file(
             report.bone_refs += len(bone_refs)
             validate_parents(refs, bone_refs, report)
             for ref in refs:
-                timeline_id = ref.get("timeline", "")
-                key_id = ref.get("key", "")
+                timeline_id = id_key(ref.get("timeline"))
+                key_id = id_key(ref.get("key"))
                 if timeline_id not in timeline_keys or key_id not in timeline_keys[timeline_id]:
                     report.broken_references += 1
                     report.warnings.append(
@@ -358,15 +404,20 @@ def analyze_file(
                         f"exactly one <{payload_tag}> payload"
                     )
                     continue
+                obj = payloads[0]
+                # Both sprite and bone transforms are floating-point values. Keep
+                # finite negative scales / nonstandard pivots, but never hide NaN/Inf.
+                for attribute in ("x", "y", "pivot_x", "pivot_y"):
+                    if attribute in obj.attrib:
+                        as_float(obj.get(attribute), 0.0, f"{payload_tag} {attribute}")
+                sx = as_float(obj.get("scale_x"), 1.0, f"{payload_tag} scale_x")
+                sy = as_float(obj.get("scale_y"), 1.0, f"{payload_tag} scale_y")
+                angle = as_float(obj.get("angle"), 0.0, f"{payload_tag} angle")
+                alpha = as_float(obj.get("a"), 1.0, f"{payload_tag} a")
                 if object_type == "bone":
                     continue
-                obj = payloads[0]
-                if (obj.get("folder", ""), obj.get("file", "")) not in image_map:
+                if (id_key(obj.get("folder")), id_key(obj.get("file"))) not in image_map:
                     report.broken_references += 1
-                sx = as_float(obj.get("scale_x"), 1.0)
-                sy = as_float(obj.get("scale_y"), 1.0)
-                angle = as_float(obj.get("angle"), 0.0)
-                alpha = as_float(obj.get("a"), 1.0)
                 if sx < 0 or sy < 0:
                     report.negative_scale_objects += 1
                 if alpha != 1.0:
@@ -386,7 +437,7 @@ def analyze_file(
         ("schema_mismatches", "schema mismatches"),
         ("unsafe_image_paths", "unsafe PNG paths"),
         ("invalid_image_dimensions", "invalid PNG dimension declarations"),
-        ("invalid_or_duplicate_ids", "missing or duplicate IDs"),
+        ("invalid_or_duplicate_ids", "invalid or duplicate IDs"),
         ("invalid_animation_timing", "invalid animation timing declarations"),
         ("mismatched_ref_times", "object references with mismatched times"),
         ("non_instant_keys", "non-instant timeline keys"),
@@ -430,7 +481,7 @@ def summarize(
     for path in files:
         try:
             report, details = analyze_file(path, check_images, mode)
-        except (ET.ParseError, OSError, ValueError) as exc:
+        except (ET.ParseError, OSError, ValueError, OverflowError) as exc:
             errors.append({"path": str(path), "error": str(exc)})
             continue
         reports.append(report)
@@ -534,7 +585,7 @@ def render_markdown(summary: dict[str, object]) -> str:
         f"- Schema mismatches: {totals['schema_mismatches']}",
         f"- Unsafe PNG paths: {totals['unsafe_image_paths']}",
         f"- Invalid PNG dimensions: {totals['invalid_image_dimensions']}",
-        f"- Missing/duplicate IDs: {totals['invalid_or_duplicate_ids']}",
+        f"- Invalid/duplicate IDs: {totals['invalid_or_duplicate_ids']}",
         f"- Invalid animation timing: {totals['invalid_animation_timing']}",
         f"- Unkeyed mainline grid slots: {totals['unkeyed_mainline_slots']}",
         f"- Ref/key time mismatches: {totals['mismatched_ref_times']}",

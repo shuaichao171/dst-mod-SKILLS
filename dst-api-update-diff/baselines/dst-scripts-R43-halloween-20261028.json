@@ -1,7 +1,7 @@
 {
-    "schema_version":  1,
+    "schema_version":  2,
     "generated_utc":  "2026-10-29T17:15:22.2264430Z",
-    "source_root":  "D:\\steam\\steamapps\\common\\Don\u0027t Starve Together\\data\\scripts",
+    "source_root":  "data/scripts",
     "file_count":  4091,
     "files":  [
                   {

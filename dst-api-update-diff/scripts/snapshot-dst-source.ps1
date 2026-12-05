@@ -4,6 +4,9 @@ param(
     [string]$OutputPath = '.\dst-source-snapshot.json'
 )
 
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'snapshot-output.ps1')
+
 if (-not $Root) { throw 'Pass -Root <DST data\scripts> or set the DST_DATA_DIR environment variable.' }
 
 function Get-CaptureValues {
@@ -34,6 +37,7 @@ function Get-FunctionNames {
 }
 
 $resolvedRoot = (Resolve-Path -LiteralPath $Root -ErrorAction Stop).Path
+Assert-DstSnapshotPlainPath $resolvedRoot
 if (-not (Test-Path -LiteralPath (Join-Path $resolvedRoot 'main.lua') -PathType Leaf)) {
     throw ('The root does not look like a DST data/scripts directory: ' + $resolvedRoot)
 }
@@ -69,21 +73,16 @@ $records = @(
 )
 
 $snapshot = [ordered]@{
-    schema_version = 1
+    schema_version = 2
     generated_utc = [DateTime]::UtcNow.ToString('o')
-    source_root = $resolvedRoot
+    # Logical source kind, never a local installation path.
+    source_root = 'data/scripts'
     file_count = $records.Count
     files = $records
 }
 
-$parent = Split-Path -Parent $fullOutput
-if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
-    New-Item -ItemType Directory -Path $parent -Force | Out-Null
-}
-
 $json = $snapshot | ConvertTo-Json -Depth 8
-$encoding = New-Object System.Text.UTF8Encoding($false)
-[System.IO.File]::WriteAllText($fullOutput, $json, $encoding)
+Write-DstSnapshotJson -OutputPath $fullOutput -Json $json -SourceRoots @($resolvedRoot)
 
 [pscustomobject]@{
     OutputPath = $fullOutput

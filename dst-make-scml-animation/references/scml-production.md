@@ -138,6 +138,10 @@ python scripts/analyze_scml.py <target.scml> --mode source
 
 对反编译参考或已经烘焙的编译投影使用 `--mode baked`。两种模式都检查图片存在性/尺寸、作用域内重复 ID、timeline/key 和 folder/file 断链、bone/sprite 类型错误、父骨骼目标与环；不支持的 object_type 会明确报告“本检查器未支持”，不会伪称源 SCML 非法。JSON 和 Markdown 都记录所选 mode，旧统计字段保留。
 
+已支持结构中的 ID 以非负整数检查，不要求连续编号；整数字符串的前导零、正号和外围空白会统一规范化，声明、重复检测与引用匹配保持一致。比如 `01` 与 `+1` 在同一作用域是重复 ID，在引用中则指向同一个值。`parent` 省略或为 `-1` 表示无父骨骼；object_ref 与 bone_ref 的 ID 空间分别核对。格式无效的声明不会进入引用表，不能靠相同的坏字符串把无效引用配成“通过”。
+
+PNG width/height 使用精确数值判断，接受 `7`、`7.0` 等有限正整数表示，拒绝小数部分非零、NaN/Inf、溢出或缺失尺寸，不经过 `int(float(...))` 截断。时间、文件 pivot 及 sprite/bone 的位置、角度、缩放、透明度和对象 pivot 明确给出时须为有限数值；只有省略属性才使用默认值。合法负缩放、超出 0..1 的 pivot 仍保留，未额外限制其范围。坏数值或数值运算溢出进入单文件错误报告，批量分析继续处理其它文件；退出码仍为非零，不把坏文件漏算为通过。
+
 `source` 支持 sprite/bone 时间轴，允许补间引用较早的 timeline key，也不把循环包裹时的较晚引用误当作断链；非即时插值和非 interval 网格关键帧仍保留统计，但不算校验失败。源工程省略 interval 时不执行网格检查；小数毫秒保留而不截断，显式无效 interval、负数或非有限时间仍被拒绝。`baked` 额外拒绝骨骼、非即时插值、非网格关键帧和非同时刻引用，沿用参考语料的严格检查。
 
 图片路径的词法检查同时使用 Windows 和 POSIX 语义，不随执行宿主改变：拒绝卷相对路径（如 `C:part.png`）、UNC/绝对路径、Windows 非法字符、父目录段、整体为空或只含点的路径，以及 Windows 会折叠的尾随空格或点；安全的 `./image.png`、`parts//image.png` 和内部 `.` 仍可归一化。每个组件还会检查保留设备名（如 `CON.png`、`NUL.png`、COM/LPT 设备编号，含大小写、扩展名及上标编号别名），它们即使看似在工程目录内也不会进入图片读取器。启用图片检查时，以 SCML 实际所在目录为根，先解析 symlink/junction；解析后越界或无法可靠解析的路径记为 `unsafe_image_paths`，不会交给 PNG 读取器。指向根内的链接允许读取，根内不存在或无效的 PNG 仍记为 `missing_images`。`--skip-image-checks` 只保留路径词法检查，不检查链接目标或实际文件。离线回归从本技能目录运行 `python -m unittest discover -s tests`。

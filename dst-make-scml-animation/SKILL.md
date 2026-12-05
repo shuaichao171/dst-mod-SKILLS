@@ -29,6 +29,7 @@ description: Analyze, design, create, modify, and audit Spriter SCML animation a
      ```
 
    - 默认 `source` 检查可编辑的 sprite/bone 源工程：保留骨骼、补间和非采样网格关键帧；`baked` 才要求平铺图片时间轴、即时插值和 interval 网格。不要为了通过烘焙检查删除源骨骼；完整支持范围见参考的“验证”部分。
+   - 已支持结构的 ID 按非负整数及各自作用域核对，引用与重复检测使用相同的数值规范化；PNG 声明尺寸必须是有限正整数。显式坏数值不会用默认值替代，坏文件或数值溢出单独报告，后续文件仍会继续检查。
    - 对大语料先加 `--skip-image-checks`；交付目标必须启用 PNG 存在性和尺寸检查。
    - 图片使用安全的正斜杠相对路径。Windows 卷相对路径、UNC/绝对路径、父目录段及整体空/点路径均拒绝；安全的 `./image.png`、`parts//image.png` 可归一化。启用图片检查时，还会解析 symlink/junction 并确认实际文件仍在 SCML 所在目录内，再读取 PNG。具体边界见参考的“验证”部分。
    - 已有可编辑的源 SCML 和 PNG 时，只修改源工程并用官方 Mod Tools 重新编译；不得把反编译 SCML 当作二次修改源。反编译仅用于参考，或核对最终包的 bank、build、动作、pivot、贴图和编译一致性。确实没有源工程且任务要求恢复资产时，明确记录重建依据和元数据损失风险。
