@@ -15,7 +15,7 @@ description: Analyze, art-direct, generate, edit, split, and audit transparent P
 2. 选择同类参考。
    - 至少选择 3 个同职责、同尺度、同材质或同动画拓扑的原版 PNG。
    - 优先参考同一 build 或相邻资产族，不从角色脸、UI 图标和水滴特效之间取平均风格。
-   - 制作玩家角色部件时，从[原版全角色拆件库](../dst-character-parts/references/vanilla-character-library.md)按目标结构选看参考；头部不带脖子，实际 PNG 决定头发、五官及领口归属，不以文件夹名称猜结构。头部边界对照见[旺达](../dst-character-parts/references/wanda-young-reference.md)与[Wilson](../dst-character-parts/references/wilson-reference.md)。
+   - 制作玩家角色部件时，原版角色只作位置参考（部件位置、大致大小、摆放形状），外观按用户三视图设计，不从原版人物取脸型、发型、服装或四肢画法，也不把原版角色 PNG 当作生图的画面参考；风格基准取游戏整体视觉语言（线、色、材质），见[原版参考的使用边界](../dst-character-parts/SKILL.md#原版参考的使用边界用户要求2026-12-05)。从[原版全角色拆件库](../dst-character-parts/references/vanilla-character-library.md)按目标结构选看位置参考；头部不带脖子，实际 PNG 决定头发、五官及领口归属，不以文件夹名称猜结构。头部边界对照见[旺达](../dst-character-parts/references/wanda-young-reference.md)与[Wilson](../dst-character-parts/references/wilson-reference.md)。
 3. 读取 [references/texture-style.md](references/texture-style.md)。
    - 画世界物体或生物时读取线稿、形体、明度、材质和拆件部分。
    - 画 FX、阴影或 UI 时读取对应例外部分。

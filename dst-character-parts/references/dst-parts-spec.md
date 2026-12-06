@@ -20,7 +20,7 @@
 
 文件夹名称不是可靠的语义标准。必须读取SCML确认folder、file、尺寸、pivot和动画引用；同名部件在不同人物中可能承担不同层级。
 
-玩家角色先从[全角色参考库](vanilla-character-library.md)选择同类结构；头部边界对照见[旺达年轻态](wanda-young-reference.md)与[Wilson](wilson-reference.md)的 PNG 和 SCML。先对照 `headbase`、`headbase_hat` 与 `torso`，再看五官、头发和四肢；不要只靠整身三视图猜切口。旺达的头底包含部分头发，Wilson 的常规头底与发束分离，按目标实际归属选用。
+玩家角色先从[全角色参考库](vanilla-character-library.md)选择同类结构；头部边界对照见[旺达年轻态](wanda-young-reference.md)与[Wilson](wilson-reference.md)的 PNG 和 SCML。先对照 `headbase`、`headbase_hat` 与 `torso`，再看五官、头发和四肢；不要只靠整身三视图猜切口。旺达的头底包含部分头发，Wilson 的常规头底与发束分离，按目标实际归属选用。这些对照只决定切口、归属、位置与大致大小；部件外观按用户三视图设计，不借用原版人物的头型、发型、五官或服装画法。
 
 ## 2. 常见部件族
 
